@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.19.0] - 2026-11-29
+
+### Added
+- **Je kan nu zelf kiezen hoe lang de vergelijkperiodes zijn** bij "Waar je
+  inkomen van komt": 1, 3, 6 of 12 maanden tegenover evenveel maanden
+  daarvoor. De waterval eronder volgt dezelfde keuze, zodat de twee elkaar
+  niet kunnen tegenspreken. Periodes waarvoor je te weinig volledige maanden
+  hebt staan uitgegrijsd in plaats van stilletjes ingekort te worden — zo
+  klopt de knop die oplicht altijd met de maanden in de titel.
+
+### Fixed
+- **De "Samen"-lijn maakte geld bij dat er nooit was.** Vóór de eerste
+  spaaroverschrijving telde de spaarrekening voor nul mee, waardoor het totaal
+  op de dag van die eerste overschrijving met een heel spaarsaldo omhoog
+  sprong. Een rekening heeft ook een saldo voordat ze voor het eerst beweegt,
+  en dat saldo is bekend — het wordt nu gebruikt.
+- **De spaarlijn verdween bij een kort venster.** Stond je laatste
+  overschrijving vóór het gekozen venster, dan bleef er geen enkel punt over
+  en viel de lijn, haar legende en haar hover-bedrag weg terwijl het knopje
+  gewoon aan stond. De lijn komt nu links het venster binnen op het saldo dat
+  op dat moment gold.
+- **De spaarlijn liep een jaar de toekomst in.** Ze werd doorgetrokken tot de
+  rechterrand, en die ligt bij een zichtbare verwachting maanden vooruit — een
+  ononderbroken lijn die een gemeten spaarsaldo beweerde voor dagen die nog
+  moeten komen. Ze stopt nu bij de laatste echte meting.
+- **Een spaarsaldo zonder datum zei dat je geen saldo had ingevuld.** Nu staat
+  er welk van de twee ontbreekt. Een spaarsaldo van exact €0 wordt voortaan
+  ook aanvaard.
+- **Een spaarsaldo uit een vorig jaar liet overschrijvingen vallen.** Het
+  beginsaldo van 1 januari werd teruggerekend over een periode die leeg was
+  zodra je het saldo vóór nieuwjaar had opgegeven, waardoor alles wat er in
+  december nog naartoe ging verdween uit je spaartotaal. Dat totaal staat nu
+  naast dezelfde rekening in de grafiek, dus de twee moesten het eens worden.
+
 ## [1.18.0] - 2026-11-29
 
 ### Added

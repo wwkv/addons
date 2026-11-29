@@ -532,15 +532,20 @@ export function netBridge({ expanded, cats, earlier, recent, mixMonths, maxSteps
  * hold part of a month's spending against a whole one and report the
  * difference as progress — the easiest way for a budget app to lie.
  *
- * Returns null when there is not enough complete history for two windows,
- * because two months against one is not a comparison.
+ * Returns null when there is not enough complete history for two windows.
+ *
+ * `minSpan` guards the DEFAULT against a comparison too short to mean
+ * anything: with three months of history, silently falling back to one month
+ * against one would dress up noise as a trend. A caller that explicitly asks
+ * for single-month windows is making that choice knowingly and passes
+ * minSpan: 1 — the difference between a fallback and a decision.
  */
-export function compareWindows({ flows, mix, n = 6 }) {
+export function compareWindows({ flows, mix, n = 6, minSpan = 2 }) {
   const complete = (flows && flows.complete) || [];
-  if (complete.length < 4) return null;
+  if (complete.length < minSpan * 2) return null;
 
   const span = Math.min(n, Math.floor(complete.length / 2));
-  if (span < 2) return null;
+  if (span < minSpan) return null;
 
   const recent = complete.slice(complete.length - span);
   const earlier = complete.slice(complete.length - span * 2, complete.length - span);
@@ -957,9 +962,17 @@ export function savingsSeries({ txs, anchor }) {
  * only one side's dates would miss every move the other made in between and
  * draw a total that was never true.
  *
- * Before a series starts there is nothing to add: its contribution is zero
- * until its first point rather than its first value carried backwards, which
- * would invent a balance for a period the data says nothing about.
+ * Before a series records its first movement it still HELD something, and
+ * that level is known: a step series' value before its first point is that
+ * point's balance minus the movement that produced it. Starting both sides at
+ * zero instead would make the total jump by a whole account balance on the
+ * day of its first transfer — a windfall that never happened, on the one line
+ * whose job is to say whether the household is going forward. An account
+ * whose first savings transfer is a year into the history would show a flat
+ * zichtrekening-only total and then a €10.000 step.
+ *
+ * For a relative series the formula is self-cancelling (its first balance IS
+ * its first movement), so this stays zero exactly where zero is right.
  */
 export function combineSeries(a, b) {
   const A = (a && a.points) || [];
@@ -968,7 +981,9 @@ export function combineSeries(a, b) {
   if (!B.length) return A.map(p => ({ ...p }));
 
   const dates = [...new Set([...A.map(p => p.date), ...B.map(p => p.date)])].sort();
-  let ia = 0, ib = 0, va = 0, vb = 0;
+  let ia = 0, ib = 0;
+  let va = r2(A[0].balance - A[0].amount);
+  let vb = r2(B[0].balance - B[0].amount);
   const out = [];
   for (const date of dates) {
     while (ia < A.length && A[ia].date <= date) { va = A[ia].balance; ia++; }

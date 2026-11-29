@@ -30,12 +30,34 @@ export function computeSavings({ txs, expanded, cats, year, savings, settings, c
   const startOfYear = `${year}-01-01`;
   const knownDate = savings?.knownDate || "";
 
-  // Back-solve the 1 Jan balance from the balance the user actually vouched for.
-  const savingsWindowTxs = knownDate
-    ? txs.filter(tx => isSavingsAccountTx(tx) && tx.date >= startOfYear && tx.date <= knownDate)
-    : [];
-  const netChange = savingsWindowTxs.reduce((sum, tx) => sum + (-(tx.amount || 0)), 0);
-  const jan1Balance = (savings?.knownBalance || 0) - netChange;
+  /* Back-solve the 1 Jan balance from the balance the user actually vouched
+     for, in whichever direction that balance lies.
+
+     This used to filter `date >= startOfYear && date <= knownDate`, which is
+     an empty range whenever the vouched date falls in an EARLIER year — and
+     jan1Balance then silently became knownBalance itself, ignoring every
+     transfer in between. A balance vouched once in November and never
+     updated therefore understated the savings total for the whole of the
+     following year. Harmless while nothing sat beside it; the Verloop tab
+     now draws the same account from the same anchor, so the two figures
+     would have disagreed on screen. */
+  const netWhere = (inRange) => txs
+    .filter(tx => isSavingsAccountTx(tx) && inRange(tx.date))
+    .reduce((sum, tx) => sum + (-(tx.amount || 0)), 0);
+
+  const vouched = savings?.knownBalance || 0;
+  let jan1Balance;
+  if (!knownDate) {
+    jan1Balance = vouched;
+  } else if (knownDate >= startOfYear) {
+    jan1Balance = vouched - netWhere(d => d >= startOfYear && d <= knownDate);
+  } else {
+    /* Vouched before this year: roll it FORWARD to 1 Jan rather than
+       backwards. Strictly before startOfYear — a transfer dated 1 January
+       belongs to this year and is already in totalSavedThisYear below, so
+       including it here would count it twice. */
+    jan1Balance = vouched + netWhere(d => d > knownDate && d < startOfYear);
+  }
 
   const yearTxs = txs.filter(tx => isSavingsAccountTx(tx) && tx.date >= startOfYear);
   const totalSavedThisYear = yearTxs.reduce((sum, tx) => sum + (-(tx.amount || 0)), 0);

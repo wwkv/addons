@@ -91,6 +91,12 @@ const ROLLING = [
   { id: 12, label: '12M' },
 ];
 
+/* How long each side of the "versus earlier" comparison is. Both windows are
+   always the same length and sit back to back, ending at the last complete
+   month — comparing periods of different lengths, or with a gap between them,
+   is what the Vergelijk tab is for. */
+const COMPARE_SPANS = [1, 3, 6, 12];
+
 export default function TrendView({ txs, expanded, cats, settings, setSettings, savingsSummary, savings }) {
   const [rangeId, setRangeId] = useState('1j');
   const [editAnchor, setEditAnchor] = useState(false);
@@ -99,6 +105,7 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
   const [showForecast, setShowForecast] = useState(true);
   const [showSavings, setShowSavings] = useState(true);
   const [showTotal, setShowTotal] = useState(false);
+  const [compareN, setCompareN] = useState(6);
 
   /* The budget lives under its own state key, not in `main`, so it is fetched
      here the way BudgetTab does. It is only ever used to decide what the
@@ -145,13 +152,36 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
   /* The savings account, derived from the transfers the current account can
      see. Computed over ALL history and sliced afterwards, like the current
      account: the walk needs the anchor, which may sit outside the window. */
-  const savingsAnchor = savings && savings.knownBalance
-    ? { balance: savings.knownBalance, date: savings.knownDate }
+  /* Both halves are required, and a vouched balance of exactly €0 is a real
+     answer — `knownBalance &&` would reject it. The date matters just as
+     much: without it there is nothing to attach the figure to, and the old
+     truthiness test let a balance-without-date fall through to "relatief"
+     while the explanation told the user to go and set a balance they had
+     already set. */
+  const savingsAnchor = savings && Number.isFinite(Number(savings.knownBalance)) && savings.knownDate
+    ? { balance: Number(savings.knownBalance), date: savings.knownDate }
     : null;
+  const savingsNeeds = !savings || !savings.knownDate
+    ? 'de datum van je spaarsaldo'
+    : !Number.isFinite(Number(savings.knownBalance)) ? 'je spaarsaldo' : null;
   const savSeries = useMemo(() => savingsSeries({ txs, anchor: savingsAnchor }), [txs, savingsAnchor?.balance, savingsAnchor?.date]);
   const totalPoints = useMemo(() => combineSeries(series, savSeries), [series, savSeries]);
 
-  const slice = (pts) => (win ? pts.filter(p => p.date >= win.fromDate && p.date <= win.toDate) : []);
+  /* Window the extra accounts WITH carry-in. A savings account moves a
+     couple of times a month at most, so a plain date filter loses it
+     entirely whenever the last transfer predates the window — the line, its
+     legend and its hover figure all vanish while the toggle stays lit and
+     does nothing. The level that held at the start of the window is a known
+     fact, so the series enters from the left edge holding it, which is also
+     what the chart already does on the right-hand side. */
+  const slice = (pts) => {
+    if (!win) return [];
+    const inside = pts.filter(p => p.date >= win.fromDate && p.date <= win.toDate);
+    let prior = null;
+    for (const p of pts) { if (p.date < win.fromDate) prior = p; else break; }
+    if (!prior) return inside;
+    return [{ ...prior, date: win.fromDate, amount: 0, counterparty: '' }, ...inside];
+  };
 
   /* Two accounts may only share an axis when BOTH levels are real.
      A relative line starts at zero because its level is unknown, so drawing
@@ -191,7 +221,18 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
     () => (flowsAll.from ? incomeMix({ txs, cats, from: flowsAll.from, to: flowsAll.to }) : null),
     [txs, cats, flowsAll.from, flowsAll.to],
   );
-  const cw = useMemo(() => compareWindows({ flows: flowsAll, mix: mixAll, n: 6 }), [flowsAll, mixAll]);
+  /* How many complete months each side can actually have. Options beyond this
+     are disabled rather than silently clamped, so the button you pressed and
+     the months named in the heading always agree. */
+  const maxCompareN = Math.floor((flowsAll.complete.length || 0) / 2);
+  /* Clamped, so the highlighted button and the months in the heading can
+     never disagree — importing a shorter history must not leave "12M" lit
+     above a comparison that is really running on four. */
+  const effectiveN = Math.max(1, Math.min(compareN, maxCompareN || 1));
+  const cw = useMemo(
+    () => compareWindows({ flows: flowsAll, mix: mixAll, n: effectiveN, minSpan: effectiveN === 1 ? 1 : 2 }),
+    [flowsAll, mixAll, effectiveN],
+  );
 
   const rollInc = useMemo(
     () => (rollingN ? rollingMean(flowRows, rollingN, r => r.inc) : null),
@@ -422,7 +463,7 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
               <span style={{ fontSize: 10, color: 'var(--muted)', flex: 1, minWidth: 200, lineHeight: 1.45 }}>
                 — twee rekeningen naast elkaar zetten kan pas als van allebei het saldo bekend is.{' '}
                 {series.mode === BALANCE_MODES.RELATIVE && 'Van je zichtrekening is dat nog niet zo.'}
-                {savSeries.mode === BALANCE_MODES.RELATIVE && ' Van je spaarrekening nog niet — zet een saldo op het tabblad Sparen.'}
+                {savSeries.mode === BALANCE_MODES.RELATIVE && ` Van je spaarrekening ontbreekt ${savingsNeeds || 'het saldo'} — vul dat aan op het tabblad Sparen.`}
               </span>
             )}
           </div>
@@ -558,7 +599,38 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
       )}
 
       {/* ═══ Waar je inkomen van komt ═══ */}
-      <DashSection title="Waar je inkomen van komt" sub="ingedeeld op het ritme dat de app meet, niet op de naam van de categorie">
+      <DashSection
+        title="Waar je inkomen van komt"
+        sub="ingedeeld op het ritme dat de app meet, niet op de naam van de categorie"
+        action={
+          maxCompareN >= 1 ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 9, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 0.3 }}>vergelijk per</span>
+              {COMPARE_SPANS.map(n => {
+                const possible = n <= maxCompareN;
+                return (
+                  <button
+                    key={n}
+                    onClick={() => setCompareN(n)}
+                    disabled={!possible}
+                    title={possible
+                      ? `${n} ${n === 1 ? 'maand' : 'maanden'} tegenover de ${n} daarvoor`
+                      : `Hiervoor heb je ${n * 2} volledige maanden nodig; je hebt er ${flowsAll.complete.length}`}
+                    style={{
+                      padding: '2px 8px', borderRadius: 6, fontSize: 9.5, fontWeight: 600,
+                      cursor: possible ? 'pointer' : 'not-allowed',
+                      border: `1px solid ${effectiveN === n && possible ? 'var(--accent)' : 'var(--border)'}`,
+                      background: effectiveN === n && possible ? 'var(--accent)' : 'transparent',
+                      color: effectiveN === n && possible ? 'var(--on-accent)' : 'var(--muted)',
+                      opacity: possible ? 1 : 0.4,
+                    }}
+                  >{n}M</button>
+                );
+              })}
+            </span>
+          ) : null
+        }
+      >
         {cw ? (
           <div style={{ background: 'var(--bg-30)', border: '1px solid var(--border)', borderRadius: 10, padding: '11px 13px', marginBottom: 12, fontSize: 12, color: 'var(--text)', lineHeight: 1.55 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--muted)' }}>
@@ -588,7 +660,9 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
           </div>
         ) : (
           <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 12 }}>
-            Nog te weinig volledige maanden om twee periodes te vergelijken — vanaf vier maanden geschiedenis komt die vergelijking hier.
+            Nog te weinig volledige maanden om twee periodes naast elkaar te zetten — vanaf twee volledige maanden
+            geschiedenis verschijnt die vergelijking hier, en hoe meer maanden je hebt, hoe langer de periodes die je
+            kan kiezen.
           </div>
         )}
 

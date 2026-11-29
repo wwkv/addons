@@ -109,10 +109,17 @@ export default function BalanceChart({ points, relative = false, forecast = null
       for (let i = 1; i < s.points.length; i++) {
         q += ` L${xAt(st[i])},${yOf(s.points[i - 1].balance)} L${xAt(st[i])},${yOf(s.points[i].balance)}`;
       }
-      // Carried flat to the right edge: the last known balance still holds
-      // after the final transfer, and stopping the line early would read as
-      // the account having ceased to exist.
-      q += ` L${W},${yOf(s.points[s.points.length - 1].balance)}`;
+      /* Carried flat to the last MEASURED date, not to the right edge. The
+         balance does still hold after the final transfer, so stopping at the
+         transfer itself would read as the account ceasing to exist — but
+         with a forecast on, the right edge is months into the future, and a
+         solid undashed line out there asserts a measured savings balance for
+         dates that have not happened. Worse with the total on: it would sit
+         flat across the horizon while the zichtrekening forecast dips, the
+         two contradicting each other. */
+      const lastMeasured = xAt(times[times.length - 1]);
+      const endX = xAt(st[st.length - 1]);
+      if (lastMeasured > endX) q += ` L${lastMeasured},${yOf(s.points[s.points.length - 1].balance)}`;
       return { ...s, d: q };
     });
 
