@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.18.0] - 2026-11-29
+
+### Added
+- **Je spaarrekening in dezelfde grafiek als je zichtrekening.** Twee knopjes
+  boven de saldografiek: *Spaarrekening* en *Samen*. Zo zie je wat je vermoedde
+  maar niet kon nakijken — geld dat de ene rekening verlaat en dezelfde dag op
+  de andere aankomt, en of jullie samen vooruitgaan terwijl de zichtrekening
+  rond nul blijft hangen. Zweef over de grafiek en je leest alle drie de
+  bedragen op dat moment naast elkaar.
+
+  De spaarlijn is **afgeleid, niet gemeten**, en dat staat er ook bij: er is
+  geen uittreksel van je spaarrekening, dus hij wordt opgebouwd uit de
+  overschrijvingen die je zichtrekening wél ziet, vertrekkend van het saldo dat
+  je op Sparen opgaf. Intrest en geld dat van elders binnenkomt zitten er niet
+  in, dus geef af en toe een nieuw saldo op om hem gelijk te zetten. Het gaat
+  enkel om de spaarrekening zelf — pensioensparen, beleggingen en de rekening
+  van de kinderen staan daar los van, net als op het tabblad Sparen.
+
+  De twee knopjes blijven grijs tot van *beide* rekeningen het saldo bekend is.
+  Een relatieve lijn begint op nul omdat haar niveau onbekend is; die onder een
+  echt spaarsaldo tekenen zou een afstand tussen de twee zetten die nergens op
+  slaat, en ze optellen zou helemaal fout zijn. Er staat bij welke van de twee
+  nog ontbreekt.
+
 ## [1.17.0] - 2026-11-29
 
 ### Added

@@ -27,20 +27,23 @@ const H = 190;
 const PAD_T = 12;
 const PAD_B = 12;
 
-export default function BalanceChart({ points, relative = false, forecast = null }) {
+export default function BalanceChart({ points, relative = false, forecast = null, extra = [] }) {
   const [hover, setHover] = useState(null);
   const wrapRef = useRef(null);
 
   const geo = useMemo(() => {
     const real = points || [];
     if (real.length === 0) return null;
-    /* The projection shares the axes but never the statistics. It is appended
-       for scaling and drawing only — `pts` below stays the measured series, so
-       the lowest point, the hover readout and the movement count all remain
-       facts about what happened rather than about what might. */
+    /* The projection and any extra accounts share the axes but never the
+       statistics. They are folded in for SCALING and drawing only — `pts`
+       below stays the current account, so the lowest point, the movement
+       count and the headline figure remain facts about the account this
+       chart is named after. */
     const fc = (forecast && forecast.points) || [];
+    const others = (extra || []).filter(s => s && s.points && s.points.length);
     const pts = real;
-    const all = fc.length ? [...real, ...fc] : real;
+    const all = [...real, ...fc, ...others.flatMap(s => s.points)]
+      .sort((a, b) => a.date.localeCompare(b.date));
 
     const times = pts.map(p => Date.parse(`${p.date}T00:00:00Z`));
     const allTimes = all.map(p => Date.parse(`${p.date}T00:00:00Z`));
@@ -96,8 +99,25 @@ export default function BalanceChart({ points, relative = false, forecast = null
       fd = seq.join(' ');
     }
 
-    return { pts, fc, times, t0, t1, dt, lo, hi, yOf, xOf, xAt, d, fd, area, zeroIn, zeroY, minI };
-  }, [points, forecast]);
+    /* Each extra account as its own step path, on the shared scale. Same
+       staircase semantics: a savings balance also sits still and then jumps,
+       and transfers between the two accounts are sparse enough that a smooth
+       line would imply daily movement that never happened. */
+    const extraPaths = others.map(s => {
+      const st = s.points.map(p => Date.parse(`${p.date}T00:00:00Z`));
+      let q = `M${xAt(st[0])},${yOf(s.points[0].balance)}`;
+      for (let i = 1; i < s.points.length; i++) {
+        q += ` L${xAt(st[i])},${yOf(s.points[i - 1].balance)} L${xAt(st[i])},${yOf(s.points[i].balance)}`;
+      }
+      // Carried flat to the right edge: the last known balance still holds
+      // after the final transfer, and stopping the line early would read as
+      // the account having ceased to exist.
+      q += ` L${W},${yOf(s.points[s.points.length - 1].balance)}`;
+      return { ...s, d: q };
+    });
+
+    return { pts, fc, others: extraPaths, times, t0, t1, dt, lo, hi, yOf, xOf, xAt, d, fd, area, zeroIn, zeroY, minI };
+  }, [points, forecast, extra]);
 
   const onMove = useCallback((e) => {
     const el = wrapRef.current;
@@ -130,7 +150,7 @@ export default function BalanceChart({ points, relative = false, forecast = null
     );
   }
 
-  const { pts, fc, yOf, xOf, xAt, d, fd, area, zeroIn, zeroY, minI } = geo;
+  const { pts, fc, others, yOf, xOf, xAt, d, fd, area, zeroIn, zeroY, minI } = geo;
   const last = pts[pts.length - 1];
   const hp = hover !== null && pts[hover] ? pts[hover] : null;
   const pctX = (x) => `${(x / W) * 100}%`;
@@ -162,6 +182,15 @@ export default function BalanceChart({ points, relative = false, forecast = null
               vectorEffect="non-scaling-stroke"
             />
           )}
+
+          {/* Other accounts first, so the current account — the one this
+              chart is about — is never hidden underneath them. */}
+          {others.map(s => (
+            <path
+              key={s.id} d={s.d} fill="none" stroke={s.color} strokeWidth="1.6"
+              opacity="0.9" strokeLinejoin="round" vectorEffect="non-scaling-stroke"
+            />
+          ))}
 
           {/* Dashed, and drawn under the real line so the measured series
               always wins where they overlap. */}
@@ -221,8 +250,23 @@ export default function BalanceChart({ points, relative = false, forecast = null
             </span>
             <span>{fD(hp.date)}</span>
             <span style={{ color: hp.amount < 0 ? 'var(--red)' : 'var(--green)', fontFamily: 'var(--font-mono)' }}>{fmt(hp.amount)}</span>
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 240 }}>{hp.counterparty}</span>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200 }}>{hp.counterparty}</span>
             {!hp.stored && <span style={{ opacity: 0.65 }}>· saldo afgeleid</span>}
+            {/* What the other accounts held at that same moment — the whole
+                reason for drawing them together. The value is the last point
+                at or before the hovered date, because a step series holds its
+                level until the next movement. */}
+            {others.map(s => {
+              let v = null;
+              for (const p of s.points) { if (p.date <= hp.date) v = p.balance; else break; }
+              if (v === null) return null;
+              return (
+                <span key={s.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ width: 8, height: 8, borderRadius: 2, background: s.color, flexShrink: 0 }} />
+                  <span style={{ fontFamily: 'var(--font-mono)' }}>{fmt0(v)}</span>
+                </span>
+              );
+            })}
           </>
         ) : (
           <>
@@ -236,6 +280,19 @@ export default function BalanceChart({ points, relative = false, forecast = null
           </>
         )}
       </div>
+
+      {others.length > 0 && (
+        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 10, color: 'var(--muted)', marginTop: 2 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ width: 12, height: 2, borderRadius: 2, background: 'var(--accent)' }} />Zichtrekening
+          </span>
+          {others.map(s => (
+            <span key={s.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <span style={{ width: 12, height: 2, borderRadius: 2, background: s.color }} />{s.label}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

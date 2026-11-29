@@ -6,6 +6,7 @@ import { isSubExcluded } from '../utils/helpers.js';
 import {
   monthlyFlows, balanceSeries, incomeMix, compareWindows, rollingMean,
   netBridge, categoryMonthly, forecastBalance, spendByDayHour,
+  savingsSeries, combineSeries,
   BALANCE_MODES, INCOME_BUCKETS, monthKeyOf, monthRange,
 } from '../utils/series.js';
 import DashSection from '../components/DashSection.jsx';
@@ -90,12 +91,14 @@ const ROLLING = [
   { id: 12, label: '12M' },
 ];
 
-export default function TrendView({ txs, expanded, cats, settings, setSettings, savingsSummary }) {
+export default function TrendView({ txs, expanded, cats, settings, setSettings, savingsSummary, savings }) {
   const [rangeId, setRangeId] = useState('1j');
   const [editAnchor, setEditAnchor] = useState(false);
   const [draft, setDraft] = useState({ balance: 0, date: new Date().toISOString().slice(0, 10) });
   const [rollingN, setRollingN] = useState(3);
   const [showForecast, setShowForecast] = useState(true);
+  const [showSavings, setShowSavings] = useState(true);
+  const [showTotal, setShowTotal] = useState(false);
 
   /* The budget lives under its own state key, not in `main`, so it is fetched
      here the way BudgetTab does. It is only ever used to decide what the
@@ -138,6 +141,43 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
     () => (win ? series.points.filter(p => p.date >= win.fromDate && p.date <= win.toDate) : []),
     [series.points, win],
   );
+
+  /* The savings account, derived from the transfers the current account can
+     see. Computed over ALL history and sliced afterwards, like the current
+     account: the walk needs the anchor, which may sit outside the window. */
+  const savingsAnchor = savings && savings.knownBalance
+    ? { balance: savings.knownBalance, date: savings.knownDate }
+    : null;
+  const savSeries = useMemo(() => savingsSeries({ txs, anchor: savingsAnchor }), [txs, savingsAnchor?.balance, savingsAnchor?.date]);
+  const totalPoints = useMemo(() => combineSeries(series, savSeries), [series, savSeries]);
+
+  const slice = (pts) => (win ? pts.filter(p => p.date >= win.fromDate && p.date <= win.toDate) : []);
+
+  /* Two accounts may only share an axis when BOTH levels are real.
+     A relative line starts at zero because its level is unknown, so drawing
+     it under an anchored savings line would put a made-up distance between
+     them and invite exactly the comparison the reader came for. Adding them
+     together is worse still: the total would be off by whatever the unknown
+     level is. So the comparison is offered only when neither side is
+     guessing, and the reason is stated when it is not. */
+  const bothAbsolute =
+    series.mode !== BALANCE_MODES.RELATIVE && series.mode !== BALANCE_MODES.EMPTY &&
+    savSeries.mode !== BALANCE_MODES.RELATIVE && savSeries.mode !== BALANCE_MODES.EMPTY;
+
+  /* Deliberately NOT green/red. On this chart those two colours already mean
+     "the balance went up / down"; a second account needs an identity, not a
+     direction. */
+  const extraSeries = useMemo(() => {
+    if (!bothAbsolute) return [];
+    const out = [];
+    if (showSavings && savSeries.points.length) {
+      out.push({ id: 'savings', label: 'Spaarrekening', color: 'var(--cat-2)', points: slice(savSeries.points) });
+    }
+    if (showTotal && totalPoints.length) {
+      out.push({ id: 'total', label: 'Samen', color: 'var(--cat-4)', points: slice(totalPoints) });
+    }
+    return out.filter(s => s.points.length);
+  }, [bothAbsolute, showSavings, showTotal, savSeries, totalPoints, win]);
 
   /* Two calls on purpose. The bucket breakdown describes the WINDOW, while the
      "versus six months ago" sentence is a fixed question that must not move
@@ -355,7 +395,40 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
           </div>
         )}
 
-        <BalanceChart points={balancePoints} relative={relative} forecast={forecast} />
+        {savSeries.points.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 9 }}>
+            {[
+              { on: showSavings, set: setShowSavings, label: 'Spaarrekening', color: 'var(--cat-2)' },
+              { on: showTotal, set: setShowTotal, label: 'Samen', color: 'var(--cat-4)' },
+            ].map(t => (
+              <button
+                key={t.label}
+                onClick={() => t.set(v => !v)}
+                disabled={!bothAbsolute}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 7,
+                  cursor: bothAbsolute ? 'pointer' : 'not-allowed', fontSize: 10, fontWeight: 600,
+                  border: `1px solid ${t.on && bothAbsolute ? t.color : 'var(--border)'}`,
+                  background: t.on && bothAbsolute ? 'var(--bg-30)' : 'transparent',
+                  color: t.on && bothAbsolute ? 'var(--text)' : 'var(--muted)',
+                  opacity: bothAbsolute ? 1 : 0.5,
+                }}
+              >
+                <span style={{ width: 9, height: 9, borderRadius: 2, background: t.on && bothAbsolute ? t.color : 'var(--border)' }} />
+                {t.label}
+              </button>
+            ))}
+            {!bothAbsolute && (
+              <span style={{ fontSize: 10, color: 'var(--muted)', flex: 1, minWidth: 200, lineHeight: 1.45 }}>
+                — twee rekeningen naast elkaar zetten kan pas als van allebei het saldo bekend is.{' '}
+                {series.mode === BALANCE_MODES.RELATIVE && 'Van je zichtrekening is dat nog niet zo.'}
+                {savSeries.mode === BALANCE_MODES.RELATIVE && ' Van je spaarrekening nog niet — zet een saldo op het tabblad Sparen.'}
+              </span>
+            )}
+          </div>
+        )}
+
+        <BalanceChart points={balancePoints} relative={relative} forecast={forecast} extra={extraSeries} />
 
         {(runway || forecast) && (
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-start', marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
@@ -399,6 +472,16 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
 
         {!showForecast && series.mode !== BALANCE_MODES.RELATIVE && (
           <button onClick={() => setShowForecast(true)} style={{ marginTop: 8, padding: '3px 9px', borderRadius: 6, border: '1px solid var(--border)', background: 'transparent', color: 'var(--muted)', cursor: 'pointer', fontSize: 10 }}>Toon verwachting</button>
+        )}
+
+        {bothAbsolute && (showSavings || showTotal) && savSeries.points.length > 0 && (
+          <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 8, lineHeight: 1.5 }}>
+            De spaarlijn is <strong>afgeleid</strong>, niet gemeten: er is geen uittreksel van je spaarrekening, dus hij
+            wordt opgebouwd uit de overschrijvingen die je zichtrekening wél ziet, vertrekkend van het saldo dat je op
+            Sparen opgaf. Intrest en geld dat van elders binnenkomt zitten er dus niet in — geef af en toe een nieuw
+            saldo op om hem weer gelijk te zetten. Alleen de spaarrekening zelf; pensioensparen, beleggingen en de
+            rekening van de kinderen staan er los van.
+          </div>
         )}
 
         {excludedNet !== 0 && (

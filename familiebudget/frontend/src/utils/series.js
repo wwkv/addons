@@ -1,6 +1,7 @@
 import { isRepayment, isSubExcluded, spendingAmount } from './helpers.js';
 import { classifyRhythm, RHYTHMS } from './rhythm.js';
 import { parseEvidence } from './counterparty.js';
+import { SAVINGS_ACCOUNT_SUB } from './savings.js';
 
 /*
  * ═══════════════════════════════════════════════════════════
@@ -859,4 +860,120 @@ export function spendByDayHour({ txs, cats, from, to }) {
     peak: { ...peak, value: r2(peak.value), label: `${DAY_LABELS[peak.day]} ${String(peak.hour).padStart(2, '0')}u` },
     dayLabels: DAY_LABELS,
   };
+}
+
+/* ═══ The savings account, alongside the current one ═══ */
+
+/**
+ * savingsSeries({ txs, anchor })
+ *
+ * The savings balance over time, so it can be drawn next to the current
+ * account and the relationship between the two is visible: money leaving the
+ * one and arriving in the other on the same day should look like exactly
+ * that.
+ *
+ * DERIVED, NOT MEASURED, and the difference matters more here than anywhere
+ * else on this screen. There is no statement for the savings account — the
+ * only evidence is the transfers seen from the current account's side, so a
+ * transfer out of the current account is a deposit here (hence the sign
+ * flip, the same one computeSavings applies). Three things are therefore
+ * invisible: interest, money moved in from anywhere other than this current
+ * account, and any standing order between two accounts the app never sees.
+ * The line drifts from reality by exactly those amounts until the next time
+ * the user vouches for a balance.
+ *
+ * Tracks ONE account, the spaarrekening, for the reason savings.js documents:
+ * pooling pensioensparen, beleggingen and the children's account into a
+ * single figure reported more money than the account being named held.
+ *
+ * Anchored on the balance the user entered on the Sparen tab. Without one the
+ * series is relative and says so, exactly like balanceSeries.
+ */
+export function savingsSeries({ txs, anchor }) {
+  const isSavings = (t) => t.categoryId === 'sparen' && t.subCategoryId === SAVINGS_ACCOUNT_SUB;
+
+  const list = (txs || [])
+    .map((t, i) => ({ t, i }))
+    .filter(({ t }) => t && t.date && isSavings(t) && Number.isFinite(Number(t.amount)))
+    .sort((a, b) => a.t.date.localeCompare(b.t.date) || a.i - b.i)
+    .map(({ t }) => t);
+
+  if (!list.length) {
+    return { points: [], mode: BALANCE_MODES.EMPTY, min: null, max: null };
+  }
+
+  // A payment out of the current account is a deposit into this one.
+  const deltaOf = (t) => -(Number(t.amount) || 0);
+  const anchorBal = anchor && Number.isFinite(Number(anchor.balance)) ? Number(anchor.balance) : null;
+
+  const bal = new Array(list.length).fill(0);
+  let mode;
+
+  if (anchorBal !== null && anchor.date) {
+    mode = BALANCE_MODES.ANCHOR;
+    let ai = -1;
+    for (let i = 0; i < list.length; i++) if (list[i].date <= anchor.date) ai = i;
+    if (ai === -1) {
+      // The vouched balance predates every transfer, so it is the balance
+      // BEFORE the first one rather than after it.
+      bal[0] = anchorBal + deltaOf(list[0]);
+      for (let i = 1; i < list.length; i++) bal[i] = bal[i - 1] + deltaOf(list[i]);
+    } else {
+      bal[ai] = anchorBal;
+      for (let i = ai - 1; i >= 0; i--) bal[i] = bal[i + 1] - deltaOf(list[i + 1]);
+      for (let i = ai + 1; i < list.length; i++) bal[i] = bal[i - 1] + deltaOf(list[i]);
+    }
+  } else {
+    mode = BALANCE_MODES.RELATIVE;
+    bal[0] = deltaOf(list[0]);
+    for (let i = 1; i < list.length; i++) bal[i] = bal[i - 1] + deltaOf(list[i]);
+  }
+
+  const points = list.map((t, i) => ({
+    id: t.id,
+    date: t.date,
+    amount: r2(deltaOf(t)),
+    balance: r2(bal[i]),
+    stored: false,
+    counterparty: t.counterparty || '',
+  }));
+
+  let min = points[0], max = points[0];
+  for (const p of points) {
+    if (p.balance < min.balance) min = p;
+    if (p.balance > max.balance) max = p;
+  }
+
+  return { points, mode, min, max };
+}
+
+/**
+ * combineSeries(a, b)
+ *
+ * Two step series added together — what the household holds in total.
+ *
+ * Both are step functions, so the sum changes whenever EITHER changes, and
+ * the combined series needs a point at the union of both timelines. Taking
+ * only one side's dates would miss every move the other made in between and
+ * draw a total that was never true.
+ *
+ * Before a series starts there is nothing to add: its contribution is zero
+ * until its first point rather than its first value carried backwards, which
+ * would invent a balance for a period the data says nothing about.
+ */
+export function combineSeries(a, b) {
+  const A = (a && a.points) || [];
+  const B = (b && b.points) || [];
+  if (!A.length) return B.map(p => ({ ...p }));
+  if (!B.length) return A.map(p => ({ ...p }));
+
+  const dates = [...new Set([...A.map(p => p.date), ...B.map(p => p.date)])].sort();
+  let ia = 0, ib = 0, va = 0, vb = 0;
+  const out = [];
+  for (const date of dates) {
+    while (ia < A.length && A[ia].date <= date) { va = A[ia].balance; ia++; }
+    while (ib < B.length && B[ib].date <= date) { vb = B[ib].balance; ib++; }
+    out.push({ id: `sum_${date}`, date, amount: 0, balance: r2(va + vb), stored: false, counterparty: '' });
+  }
+  return out;
 }

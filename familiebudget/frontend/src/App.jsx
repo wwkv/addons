@@ -1422,7 +1422,7 @@ export default function App() {
             expanding it would step the balance twice) and `expanded` for the
             monthly flows, matching what the dashboard totals use. */}
         {view === "trend" && (
-          <TrendView txs={txs} expanded={expanded} cats={cats} settings={settings} setSettings={setSettings} savingsSummary={savingsSummary} />
+          <TrendView txs={txs} expanded={expanded} cats={cats} settings={settings} setSettings={setSettings} savingsSummary={savingsSummary} savings={savings} />
         )}
 
         {/* ═══ VERGELIJK ═══ */}
