@@ -1,4 +1,4 @@
-import { parseEuropeanAmount } from './formatters.js';
+import { parseEuropeanAmount, parseAmountAuto } from './formatters.js';
 
 export function parseCSV(text) {
   const lines = text.split("\n").filter(l => l.trim());
@@ -31,6 +31,20 @@ export function parseCSV(text) {
   const mi = isPayPal
     ? h.findIndex(x => x.includes("itemtitel") || x.includes("item title") || x === "omschrijving" || x === "type")
     : h.findIndex(x => x.includes("mededeling"));
+  /* "Saldo na verrichting" — the account balance AFTER this transaction, which
+     Crelan puts on every line and this parser used to throw away.
+
+     Worth capturing for two reasons. It is the only ABSOLUTE figure in the
+     file: amounts alone describe the shape of a balance but never its level,
+     so without this a balance chart can only ever be relative to its own first
+     row. And it is independently checkable — balance(previous) + amount must
+     equal balance(this one) — which is the only way the app can notice that an
+     import was partial. Verified against a real export: 125 of 125 consecutive
+     steps reconcile to the cent.
+
+     PayPal exports have no such column (their balance is the PayPal wallet,
+     not the current account), so it is only looked for on bank files. */
+  const bi = isPayPal ? -1 : h.findIndex(x => x.includes("saldo"));
   if (di === -1 || ai === -1) return [];
 
   // Detect date format: if any date has the second segment > 12 it must be M/DD/YYYY (US format)
@@ -52,8 +66,20 @@ export function parseCSV(text) {
     }
     const dp = (cols[di] || "").match(/(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})/);
     if (!dp) continue;
-    const amt = isPayPal ? parseEuropeanAmount(cols[ai] ?? "") : parseFloat((cols[ai] || "0").replace(",", "."));
+    /* The bank half uses parseAmountAuto, which works out the decimal
+       separator instead of assuming one. Crelan writes dot decimals ("-4.20",
+       "-.42") but the Belgian convention is the comma, and getting that
+       backwards multiplies every amount by 100 — consistently enough that the
+       balance column still reconciles, so nothing downstream notices. The old
+       `parseFloat(s.replace(",", "."))` read today's files correctly and only
+       failed on a thousands separator (NaN, so the row was dropped outright);
+       parseAmountAuto handles both and keeps the row.
+
+       PayPal stays on parseEuropeanAmount: its export really is comma-decimal
+       and that path is not what this change is about. */
+    const amt = isPayPal ? parseEuropeanAmount(cols[ai] ?? "") : parseAmountAuto(cols[ai] || "0");
     if (isNaN(amt)) continue;
+    const bal = bi >= 0 ? parseAmountAuto(cols[bi] ?? "") : NaN;
     const day = isUSDateFormat ? dp[2] : dp[1];
     const month = isUSDateFormat ? dp[1] : dp[2];
     txs.push({
@@ -64,6 +90,9 @@ export function parseCSV(text) {
       type: typeVal,
       description: (mi >= 0 ? cols[mi] : "").trim(),
       categoryId: null, subCategoryId: null, splits: null, comment: "",
+      // null, not 0: "the bank did not tell us" and "the account was empty"
+      // are different facts, and 0 would plot as a real balance.
+      balance: Number.isFinite(bal) ? bal : null,
       source: isPayPal ? "paypal" : "crelan",
     });
   }

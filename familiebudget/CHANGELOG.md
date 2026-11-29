@@ -1,5 +1,61 @@
 # Changelog
 
+## [1.16.0] - 2026-11-29
+
+### Added
+- **Nieuw tabblad Verloop.** Drie vragen die het Overzicht niet kon
+  beantwoorden, omdat dat scherm vastzit op één kalenderjaar en per maand maar
+  één nettocijfer toont. Eigen venster (3M/6M/1J/2J/alles), gemeten vanaf de
+  laatste maand mét gegevens — niet vanaf vandaag, want dan opent het scherm op
+  een lege maand zodra een import een paar weken achterloopt.
+
+- **Het saldo van je rekening, beweging per beweging.** Een trappenlijn: een
+  saldo zweeft niet tussen transacties, het staat stil en springt dan. Geen
+  kaarsen dus — het openen en sluiten van een banksaldo zegt niets, het
+  *laagste punt* wel, en dat staat er apart bij. Hover geeft datum, bedrag,
+  tegenpartij en stand.
+
+  De bank levert dat saldo zelf aan in de kolom *Saldo na verrichting*, en die
+  werd tot nu toe weggegooid. Het is het enige absolute cijfer in het bestand:
+  met enkel bedragen ken je de vórm van het verloop maar nooit de hoogte.
+  Transacties die je al had krijgen hun saldo alsnog door hun oude bankbestand
+  opnieuw te importeren — dubbels worden zoals altijd overgeslagen, maar vullen
+  nu wel het saldo aan. Is er nergens een saldo, dan tekent de app het verloop
+  vanaf nul en zegt erbij dat de hoogte onbekend is; je kan ook zelf één saldo
+  opgeven.
+
+- **De app merkt nu wanneer er transacties ontbreken.** Saldo vóór plus bedrag
+  moet gelijk zijn aan saldo erna. Klopt dat ergens niet, dan heeft je import
+  een gat, en het scherm zegt tussen welke twee data en om hoeveel geld het
+  gaat. Tot nu toe kon een half geïmporteerde maand onopgemerkt elk cijfer in
+  de app scheeftrekken.
+
+- **Inkomsten en uitgaven per maand, naast elkaar.** Staafjes omhoog voor wat
+  binnenkomt, omlaag voor wat buitengaat, met de nettolijn erdoorheen. Beide
+  helften delen één schaal, zodat een maand waarin je meer uitgaf dan verdiende
+  er ook zichtbaar langer uitziet aan de onderkant. De lopende maand is nooit
+  volledig en wordt daarom gestippeld, en telt niet mee in vergelijkingen.
+
+- **Waar je inkomen vandaan komt — en waarom meer verdienen niet altijd meer
+  overhouden is.** Inkomsten worden gesplitst in terugkerend, periodiek en
+  eenmalig, gemeten met dezelfde ritme-analyse die je budget opbouwt, niet op
+  basis van hoe een categorie toevallig heet. Daaronder: de laatste zes
+  volledige maanden tegenover de zes ervoor, per maand.
+
+  Dat beantwoordt een vraag die met één inkomstencijfer onbeantwoordbaar is.
+  Je inkomsten kunnen stijgen terwijl je vaste maandinkomen dáált — dan kwam de
+  stijging uit vakantiegeld of een afrekening, en die komt volgende maand niet
+  terug. Het scherm zegt dat dan ook met zoveel woorden.
+
+### Fixed
+- **Bedragen met een scheidingsteken voor duizendtallen werden stil
+  overgeslagen.** "1.234,56" werd NaN, en zo'n regel verdween zonder melding
+  uit de import. Het decimaalteken wordt nu bepaald in plaats van verondersteld,
+  in beide richtingen: Crelan schrijft "-4.20" met een punt, de Belgische
+  conventie is de komma, en die twee verwisselen maakt elk bedrag honderd keer
+  te groot — consistent genoeg dat de saldokolom nog altijd klopt tegenover de
+  bedragen, zodat niets verderop het zou merken.
+
 ## [1.15.0] - 2026-10-04
 
 ### Added

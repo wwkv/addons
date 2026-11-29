@@ -288,6 +288,13 @@ function classifyGroup(g, { subOf, yearsPerMonth, coverageFull, firstMonthKey, l
     payeeKey: g.payeeKey,
     signals,
     aggregator,
+    /* Which transactions this row was built from. Additive, and nothing in the
+       budget flow reads it: it exists so a caller can attribute a rhythm back
+       to individual transactions (utils/series.js splits income into
+       recurring/periodic/one-off that way) without re-deriving the grouping
+       and peeling rules here — which is precisely how two classifications of
+       the same payee would start disagreeing. */
+    txIds: g.txs.map((t) => t.id),
     occurrences: g.txs.length,
     monthsSeen,
     total,

@@ -35,6 +35,34 @@ Automatically detect recurring subscription-style transactions (same counterpart
 
 Rough shape: reuse the existing pattern-detection logic (`rules.js`/Patronen) to flag recurring counterparties; a dedicated view listing each detected subscription with last-seen amount, frequency, and a trend indicator if the amount changed; a manual "dit is geen abonnement" override for false positives.
 
+## 5. Bridge chart: why the net changed between two periods
+A waterfall reading "net six months ago → +income → −wonen → −boodschappen → … → net now", each bar a contribution to the change. The Verloop tab now *states* that spending rose alongside income; this would show exactly which categories absorbed it, in one picture.
+
+Most of the engine exists: `compareDatasets()` in `utils/comparison.js` already produces per-category deltas between two datasets, sorted biggest mover first, and `{ perMonth: true }` normalises windows of unequal length. What is missing is only the cumulative rendering.
+
+## 6. Rolling 3- and 12-month average on the flow chart
+An overlay line on the Verloop income/expense chart showing the rolling mean, so a month-to-month comparison stops being dominated by annual bills landing. Cheap: the per-month rows already exist in `monthlyFlows()`, so this is a windowed mean over them plus one more `<polyline>`.
+
+## 7. Runway: "how long could we last"
+Current balance ÷ average monthly necessary spend. Both halves now exist — `balanceSeries()` gives an absolute balance and `computeSavings()` already computes `baseline.total`. One line of arithmetic, and probably the most reassuring number a household can see. Belongs on Overzicht, not Verloop.
+
+## 8. Month-to-date pace against the budget
+"Day 18 of November, 71% of this month's budget spent." The budget grid already holds a per-month target per subcategory, so this is that target against the part of the month elapsed. Likely the most behaviour-changing number in the app, and also an Overzicht item.
+
+## 9. Weekly chart of variable spending only
+A weekly view works for groceries, horeca and fuel, and is meaningless for rent and salary — those land monthly and would spike every bar on the 1st. The app already separates the two (`commitmentKeys`, `baseline.fixed` vs `baseline.variable`), so the sharp version of "stacked expenses per week" is: weekly, with the fixed costs stripped out.
+
+Note for whoever builds it: weekly and day-of-week views must key off the PURCHASE date from `parseEvidence()`, not `tx.date`. The bank books card payments 1–6 days late — 331 of 366 card lines disagree — so weekly buckets on booking dates are smeared. The balance chart is the opposite case: it must use the booking date, because that is when the money actually moved.
+
+## 10. Stacked monthly expenses by category
+Composition over time, aligned with the budget grid: twelve bars, the six biggest categories plus "overige". Colour discrimination fails past about seven series, so the long tail has to collapse into one band.
+
+## 11. Forecast the balance forward from the budget
+Continue the Verloop balance line past today as a dashed projection, driven by the budget grid and `classifyRhythm()`, including the annual bills still to come. This is the thing a banking app structurally cannot do, because the bank does not know your budget. Bigger build, and it depends on the budget being filled in and trusted first.
+
+## 12. Day-of-week / time-of-day heatmap
+`parseEvidence()` already extracts the purchase time, so a day × hour grid of spending is available. Honest assessment: more fun than decisive — it reveals "we always order takeaway on Friday evening", which is interesting but rarely changes a decision. Lowest priority of this group.
+
 ## Done
 
 - ~~Mark merged PayPal transactions~~ — merged transactions now get `paypalMerged: true`, shown as a small "PP" badge next to the counterparty in the Transactions list, and searchable by typing "paypal" in the search box.

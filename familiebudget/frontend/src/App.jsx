@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
-import { List, Clock, X, ChevronDown, ChevronUp, ChevronRight, Settings, Bot, Brain, Database, Upload, Download, Trash2, AlertTriangle, MessageSquare, Tag, Lock, Scale, Rocket, User, Check, CheckCircle2, Link2, Ban, Lightbulb, Plus, Minus, Sun, Moon, LayoutGrid, Wallet, PiggyBank, Search, RefreshCw, Sparkles, HelpCircle, Squirrel} from "lucide-react";
+import { List, Clock, X, ChevronDown, ChevronUp, ChevronRight, Settings, Bot, Brain, Database, Upload, Download, Trash2, AlertTriangle, MessageSquare, Tag, Lock, Scale, Rocket, User, Check, CheckCircle2, Link2, Ban, Lightbulb, Plus, Minus, Sun, Moon, LayoutGrid, Wallet, PiggyBank, Search, RefreshCw, Sparkles, HelpCircle, Squirrel, Activity} from "lucide-react";
 
 /* Utils */
 import { DEFAULT_CATEGORIES, CALENDAR_MONTH_KEYS } from './utils/constants.js';
@@ -43,6 +43,7 @@ import BudgetTab from './views/BudgetTab.jsx';
 import SavingsTab from './views/SavingsTab.jsx';
 import DashboardView from './views/DashboardView.jsx';
 import CompareView from './views/CompareView.jsx';
+import TrendView from './views/TrendView.jsx';
 import TransactionsView from './views/TransactionsView.jsx';
 import CategoriesView from './views/CategoriesView.jsx';
 import PatternsView from './views/PatternsView.jsx';
@@ -622,6 +623,16 @@ export default function App() {
           if (tx.source === "paypal" && !existingMatch.paypalMerged) {
             return { ...tx, _d: true, _v: "dupe_backfill", _isDuplicate: true, _backfillId: existingMatch.id };
           }
+          /* A duplicate that carries a balance the stored copy lacks is not
+             worthless — it is the only way history imported before the app
+             read "Saldo na verrichting" can ever get one. Re-importing an old
+             bank export therefore backfills the balance onto the rows it
+             matches, the same shape as the PayPal backfill above. Nothing else
+             about the stored transaction is touched: the category, comment and
+             splits the user has since given it are theirs, not the file's. */
+          if (tx.balance != null && existingMatch.balance == null) {
+            return { ...tx, _d: true, _v: "dupe_saldo", _isDuplicate: true, _saldoFor: existingMatch.id };
+          }
           return { ...tx, _d: true, _v: "dupe", _isDuplicate: true };
         }
         let crelanMatch = null;
@@ -696,12 +707,13 @@ export default function App() {
   const confirmImport = () => {
     if (!preview) return;
     const strip = (t) => {
-      const { _d, _v, _sc, _ss, _isDuplicate, _matchedId, ...c } = t;
+      const { _d, _v, _sc, _ss, _isDuplicate, _matchedId, _saldoFor, ...c } = t;
       return c;
     };
     const matchedPayPal = preview.filter(t => !t._d && t.source === "paypal" && t._matchedId);
     const toInsert = preview.filter(t => !t._d && !(t.source === "paypal" && !t._matchedId) && t.source !== "paypal");
     const backfillOnly = preview.filter(t => t._backfillId);
+    const saldoBackfill = preview.filter(t => t._saldoFor && t.balance != null);
     setTxs(prev => {
       let next = [...prev];
       for (const row of matchedPayPal) {
@@ -716,6 +728,15 @@ export default function App() {
       }
       for (const row of backfillOnly) {
         next = next.map(t => t.id === row._backfillId && !t.paypalMerged ? { ...t, paypalMerged: true } : t);
+      }
+      /* Balance only, and only where there is none. A re-import must never
+         overwrite a balance already on record: the stored one came from the
+         bank too, and if the two disagree that is a gap worth reporting (see
+         utils/series.js), not something to paper over by taking the newer
+         file's word for it. */
+      if (saldoBackfill.length) {
+        const byId = new Map(saldoBackfill.map(r => [r._saldoFor, r.balance]));
+        next = next.map(t => (byId.has(t.id) && t.balance == null) ? { ...t, balance: byId.get(t.id) } : t);
       }
       return [...next, ...toInsert.map(strip)];
     });
@@ -1029,6 +1050,11 @@ export default function App() {
           <div className="rail-scroll">
           {[
             { id: "dashboard", label: "Overzicht", icon: <LayoutGrid size={19} /> },
+            /* Not desktopOnly, unlike Budget and Patronen: the charts are laid
+               out in percentages and the payee table scrolls sideways, and
+               "what is my balance doing" is the one question you ask standing
+               in a shop rather than sitting at a desk. */
+            { id: "trend", label: "Verloop", icon: <Activity size={19} /> },
             { id: "compare", label: "Vergelijk", icon: <Scale size={19} /> },
             { id: "budget", label: "Budget", icon: <Wallet size={19} />, desktopOnly: true },
             { id: "transactions", label: "Transacties", icon: <List size={19} /> },
@@ -1181,7 +1207,7 @@ export default function App() {
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.7)", zIndex: 200, display: "flex", alignItems: "center", justifyContent: "center" }}>
           <div style={{ background: "var(--card)", borderRadius: 16, padding: 20, maxWidth: 860, width: "95%", maxHeight: "88vh", overflow: "auto", border: "1px solid var(--border)", boxShadow: "0 20px 50px rgba(0,0,0,0.5)" }}>
             <h2 style={{ margin: "0 0 4px", fontSize: 20, fontWeight: 400, fontFamily: "var(--font-display)", color: "var(--text)" }}>{preview[0]?.source === "paypal" ? "PayPal import" : "Crelan import"}</h2>
-            <p style={{ margin: "0 0 12px", fontSize: 11, opacity: 0.6, color: "var(--text)" }}>{preview.length} tx · {preview.filter(t => t._d).length} dupl · {preview.filter(t => t.categoryId).length} gecat · {preview.filter(t => !t.categoryId && !t._d).length} te doen{preview.some(t => t._backfillId) ? ` · ${preview.filter(t => t._backfillId).length} te markeren als PayPal` : ""}</p>
+            <p style={{ margin: "0 0 12px", fontSize: 11, opacity: 0.6, color: "var(--text)" }}>{preview.length} tx · {preview.filter(t => t._d).length} dupl · {preview.filter(t => t.categoryId).length} gecat · {preview.filter(t => !t.categoryId && !t._d).length} te doen{preview.some(t => t._backfillId) ? ` · ${preview.filter(t => t._backfillId).length} te markeren als PayPal` : ""}{preview.some(t => t._saldoFor) ? ` · ${preview.filter(t => t._saldoFor).length} krijgen hun saldo` : ""}</p>
             <div style={{ maxHeight: 420, overflow: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 10 }}>
                 <thead><tr style={{ position: "sticky", top: 0, zIndex: 3 }}>
@@ -1194,12 +1220,13 @@ export default function App() {
                 <tbody>{sortedPreview.map(tx => {
                   const isDupe = tx._d;
                   const isBackfill = tx._v === "dupe_backfill";
+                  const isSaldoFill = tx._v === "dupe_saldo";
                   const isPayPalIgnored = tx.source === "paypal" && !tx._matchedId && !isDupe;
                   const hideCatPicker = isDupe || isPayPalIgnored;
                   const cat = cats.find(c => c.id === (tx.categoryId || tx._sc));
                   const sub = cat ? cat.subs.find(s => s.id === (tx.subCategoryId || tx._ss)) : null;
                   return (
-                    <tr key={tx.id} style={{ borderBottom: "1px solid var(--bg)", opacity: isBackfill ? 0.85 : isDupe ? 0.2 : isPayPalIgnored ? 0.5 : 1 }}>
+                    <tr key={tx.id} style={{ borderBottom: "1px solid var(--bg)", opacity: isBackfill || isSaldoFill ? 0.85 : isDupe ? 0.2 : isPayPalIgnored ? 0.5 : 1 }}>
                       <td style={{ padding: "3px 5px", fontFamily: "'DM Mono',monospace", fontSize: 9 }}>{fD(tx.date)}</td>
                       <td style={{ padding: "3px 5px", fontFamily: "'DM Mono',monospace", fontSize: 9, color: tx.amount > 0 ? "var(--green)" : "var(--red)" }}>{fmt(tx.amount)}</td>
                       <td style={{ padding: "3px 5px", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -1215,6 +1242,8 @@ export default function App() {
                       <td style={{ padding: "3px", textAlign: "center", fontSize: 9 }}>
                         {isBackfill ? (
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 3, padding: "2px 6px", borderRadius: 999, background: "var(--accent-20)", color: "var(--accent)", fontSize: 8, fontWeight: 700 }}><Tag size={9} />Markeer als PayPal</span>
+                        ) : isSaldoFill ? (
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 3, padding: "2px 6px", borderRadius: 999, background: "var(--accent-20)", color: "var(--accent)", fontSize: 8, fontWeight: 700 }}><Activity size={9} />Saldo aanvullen</span>
                         ) : tx._isDuplicate ? (
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 3, padding: "2px 6px", borderRadius: 999, background: "var(--border)", color: "var(--muted)", fontSize: 8, fontWeight: 700 }}><Ban size={9} />Duplicaat</span>
                         ) : tx.source === "paypal" ? (
@@ -1238,7 +1267,12 @@ export default function App() {
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 12, justifyContent: "flex-end" }}>
               <button onClick={() => { setImporting(false); setPreview(null); }} style={{ padding: "7px 14px", borderRadius: 8, border: "1px solid var(--border)", background: "transparent", color: "var(--text)", cursor: "pointer", fontSize: 11 }}>Annuleer</button>
-              <button onClick={confirmImport} style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 18px", borderRadius: 8, border: "none", background: "var(--primary)", color: "#fff", cursor: "pointer", fontSize: 11, fontWeight: 600 }}><Check size={13} />Importeer {preview.filter(t => !t._d && !(t.source === "paypal" && !t._matchedId)).length}{preview.some(t => t._backfillId) ? ` (+${preview.filter(t => t._backfillId).length} markeren)` : ""}</button>
+              {/* Re-importing an old export to pick up its balances is the one
+                  case where every row is a duplicate and nothing new is
+                  inserted, so the count reads "Importeer 0" — a no-op you may
+                  as well cancel, when it is in fact the entire point of the
+                  click. Hence the second suffix. */}
+              <button onClick={confirmImport} style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 18px", borderRadius: 8, border: "none", background: "var(--primary)", color: "#fff", cursor: "pointer", fontSize: 11, fontWeight: 600 }}><Check size={13} />Importeer {preview.filter(t => !t._d && !(t.source === "paypal" && !t._matchedId)).length}{preview.some(t => t._backfillId) ? ` (+${preview.filter(t => t._backfillId).length} markeren)` : ""}{preview.some(t => t._saldoFor) ? ` (+${preview.filter(t => t._saldoFor).length} saldo's)` : ""}</button>
             </div>
           </div>
         </div>
@@ -1381,6 +1415,14 @@ export default function App() {
             setFCats={setFCats} setView={setView} setMonths={setMonths} setCatDetail={setCatDetail}
             setSearch={setSearch} commitments={commitments} savingsSummary={savingsSummary} bufferMultiplier={settings.bufferMultiplier || 5}
           />
+        )}
+
+        {/* ═══ VERLOOP ═══
+            Raw `txs` for the balance (a split is one movement of money, so
+            expanding it would step the balance twice) and `expanded` for the
+            monthly flows, matching what the dashboard totals use. */}
+        {view === "trend" && (
+          <TrendView txs={txs} expanded={expanded} cats={cats} settings={settings} setSettings={setSettings} />
         )}
 
         {/* ═══ VERGELIJK ═══ */}
