@@ -229,6 +229,12 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
      never disagree — importing a shorter history must not leave "12M" lit
      above a comparison that is really running on four. */
   const effectiveN = Math.max(1, Math.min(compareN, maxCompareN || 1));
+  /* The presets, plus whatever span is actually in force when it is not one
+     of them. With four complete months the longest possible comparison is
+     two, which is not a preset — without this there would be no lit button
+     at all above a comparison that is plainly running, and nothing on screen
+     to click back to. */
+  const spanOptions = [...new Set([...COMPARE_SPANS, effectiveN])].sort((a, b) => a - b);
   const cw = useMemo(
     () => compareWindows({ flows: flowsAll, mix: mixAll, n: effectiveN, minSpan: effectiveN === 1 ? 1 : 2 }),
     [flowsAll, mixAll, effectiveN],
@@ -606,7 +612,7 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
           maxCompareN >= 1 ? (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 9, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 0.3 }}>vergelijk per</span>
-              {COMPARE_SPANS.map(n => {
+              {spanOptions.map(n => {
                 const possible = n <= maxCompareN;
                 return (
                   <button

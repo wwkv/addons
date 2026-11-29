@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.19.1] - 2026-11-29
+
+### Fixed
+- **Geen enkele knop lichtte op bij korte geschiedenis.** Met vier volledige
+  maanden is de langst mogelijke vergelijking twee maanden, en "2M" stond niet
+  tussen de keuzes — de titel klopte wel, maar er was niets dat aangaf welke
+  periode je bekeek, en niets om naar terug te klikken. De periode die
+  werkelijk gebruikt wordt staat er nu altijd bij.
+
 ## [1.19.0] - 2026-11-29
 
 ### Added
