@@ -90,6 +90,11 @@ export default function App() {
   // Calendar cues. `calendars` is what HA offers (empty outside HA — the
   // Electron build and local dev have no supervisor, and the UI then hides
   // the whole section); settings.calendars is which ones the user picked.
+  /* The budget lives under its own state key, not in `main`. The dashboard
+     needs it for the month-to-date pace card — the only figure on that screen
+     that can still change what you do today — so it is fetched once here
+     rather than a third time inside a component. */
+  const [budgets, setBudgets] = useState(null);
   const [calendars, setCalendars] = useState([]);
   const [calEvents, setCalEvents] = useState([]);
   const [showExcludeAddPicker, setShowExcludeAddPicker] = useState(false);
@@ -476,6 +481,10 @@ export default function App() {
      outside HA, which leaves `calendars` empty and hides the feature. */
   useEffect(() => {
     if (!loaded) return;
+    fetch('api/state/budgets')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => setBudgets((d && d.value) || {}))
+      .catch(() => setBudgets({}));
     fetch('api/lookup/status').then(r => r.json()).then(d => setKboAvailable(!!d.kbo)).catch(() => setKboAvailable(false));
     fetch('api/calendar/list')
       .then(r => r.json())
@@ -1414,6 +1423,7 @@ export default function App() {
             fRef={fRef}
             setFCats={setFCats} setView={setView} setMonths={setMonths} setCatDetail={setCatDetail}
             setSearch={setSearch} commitments={commitments} savingsSummary={savingsSummary} bufferMultiplier={settings.bufferMultiplier || 5}
+            budgets={budgets}
           />
         )}
 

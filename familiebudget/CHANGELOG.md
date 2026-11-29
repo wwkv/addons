@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.20.0] - 2026-11-29
+
+### Added
+- **Hoe ver je deze maand al staat, op Overzicht.** "Dag 18 van 30 — 60% van
+  de maand voorbij, 71% van je variabele budget op", met een streepje op de
+  balk waar de kalender zegt dat je zou staan. Het enige cijfer op dat scherm
+  dat vandaag nog iets kan veranderen; al de rest gaat over een periode die
+  al voorbij is.
+
+  Alleen je **variabele** uitgaven lopen tegen de klok. Je huur vertrekt op de
+  1ste, en een kaart die elke maand op dag twee "95% van je budget is op"
+  roept, gelooft niemand nog tegen maart. Vaste lasten staan er apart bij als
+  betaald of nog te komen — allebei feiten, geen waarschuwing.
+
+- **Een monitor voor je abonnementen én je inkomen, in één.** "Deze
+  domiciliëring is duurder geworden" en "mijn loon is veranderd" zijn
+  dezelfde vraag aan geld dat twee kanten op gaat, dus het is één detector die
+  in beide richtingen draait. Je ziet wat er vast binnenkomt, wat er vast
+  buitengaat, wat je daarvan overhoudt nog voor je iets anders doet — en wat
+  er sinds kort anders is, slechtste nieuws eerst, want een abonnement dat €8
+  duurder wordt en een loon dat €250 daalt zijn hetzelfde soort gebeurtenis.
+
+  Een rekening die van nature schommelt is géén prijsstijging. Energie
+  beweegt elke maand, en boodschappen ook. Daarom moet het bedrag stabiel zijn
+  **vóór én ná** de sprong: €23, €23, €23, dan €31, €31, €31. De spreiding
+  over het geheel is daarvoor onbruikbaar — een echte prijsstijging maakt die
+  per definitie groot, zodat de gewone test juist de betalers zou wegfilteren
+  waar het hier om gaat.
+
+  Er staat ook bij van welke vaste betalingen al een tijd niets meer gehoord
+  is. Opgezegd of mislukt weet de app niet, en het wordt gemeten tegenover je
+  laatste import in plaats van tegenover vandaag, zodat oude gegevens niet
+  alles als stopgezet melden.
+
 ## [1.19.1] - 2026-11-29
 
 ### Fixed

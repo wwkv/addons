@@ -992,3 +992,107 @@ export function combineSeries(a, b) {
   }
   return out;
 }
+
+/* ═══ Month-to-date pace ═══ */
+
+/**
+ * monthToDate({ expanded, cats, budget, today })
+ *
+ * "Day 18 of November, 71% of the month gone, 64% of the budget spent."
+ *
+ * THE NAIVE VERSION OF THIS IS WRONG, and wrong in the direction that makes
+ * people distrust the app. A budget line is twelve numbers, and the whole
+ * point of how they are built (rhythm.js) is that annual and monthly bills
+ * sit in the months they actually fall. Rent leaves on the 1st. So a plain
+ * "share of budget spent against share of month elapsed" reads 95% spent on
+ * day two of every month, screams, and is right about nothing.
+ *
+ * So the month is split the way the rest of the app splits it: FIXED lines
+ * (subcategories tagged `vast`) are not paced at all — they are either paid
+ * or they are still coming, and both are facts rather than warnings. Only
+ * the VARIABLE half, the half you can still do something about today, is
+ * held against the clock.
+ *
+ * Returns null without a budget for this month, because pace against nothing
+ * is just a spending figure the dashboard already shows.
+ */
+export function monthToDate({ expanded, cats, budget, today = new Date() }) {
+  const y = today.getFullYear();
+  const mIdx = today.getMonth();
+  const key = `${y}-${String(mIdx + 1).padStart(2, '0')}`;
+  const daysInMonth = new Date(Date.UTC(y, mIdx + 1, 0)).getUTCDate();
+  const day = Math.min(today.getDate(), daysInMonth);
+  const elapsed = day / daysInMonth;
+
+  const expense = (budget && budget.expense) || {};
+
+  /* Budget for THIS month, split by the subcategory's own type. Excluded
+     subcategories are skipped on both sides — the actuals drop their
+     transactions, so counting their budget would invent an underspend. */
+  let budgetFixed = 0, budgetVar = 0;
+  const subType = new Map();
+  for (const c of cats || []) {
+    if (c.type === 'inkomsten' || c.archived || c.id === 'nog_te_verwerken') continue;
+    for (const s of c.subs || []) {
+      if (s.excluded) continue;
+      const fixed = (s.type || 'variabel') === 'vast';
+      subType.set(s.id, fixed ? 'vast' : 'variabel');
+      const arr = expense[s.id];
+      if (!Array.isArray(arr)) continue;
+      const v = Number(arr[mIdx]) || 0;
+      if (fixed) budgetFixed += v; else budgetVar += v;
+    }
+  }
+
+  if (budgetFixed + budgetVar <= 0) return null;
+
+  let spentFixed = 0, spentVar = 0;
+  const bySub = new Map();
+  for (const t of expanded || []) {
+    if (!t || !t.date || monthKeyOf(t.date) !== key) continue;
+    const amt = spendingAmount(cats, t);
+    if (amt === 0) continue;
+    const kind = subType.get(t.subCategoryId);
+    if (kind === 'vast') spentFixed += amt;
+    else spentVar += amt;           // uncategorised counts as variable: it is
+    if (t.subCategoryId) bySub.set(t.subCategoryId, (bySub.get(t.subCategoryId) || 0) + amt);
+  }
+
+  /* Per-line pace, so the headline can point at what is actually driving it.
+     Only variable lines with a budget: a fixed line is never "ahead". */
+  const lines = [];
+  for (const c of cats || []) {
+    if (c.type === 'inkomsten' || c.archived || c.id === 'nog_te_verwerken') continue;
+    for (const s of c.subs || []) {
+      if (s.excluded || subType.get(s.id) !== 'variabel') continue;
+      const arr = expense[s.id];
+      const b = Array.isArray(arr) ? Number(arr[mIdx]) || 0 : 0;
+      if (b <= 0) continue;
+      const spent = bySub.get(s.id) || 0;
+      lines.push({
+        subId: s.id, name: s.name, catName: c.name, color: c.color,
+        budget: r2(b), spent: r2(spent),
+        share: spent / b,
+        ahead: r2(spent - b * elapsed),       // euros ahead of the clock
+      });
+    }
+  }
+  lines.sort((a, b) => b.ahead - a.ahead);
+
+  const shareVar = budgetVar > 0 ? spentVar / budgetVar : null;
+  return {
+    key, day, daysInMonth, elapsed: Math.round(elapsed * 1000) / 1000,
+    budgetFixed: r2(budgetFixed), budgetVar: r2(budgetVar),
+    spentFixed: r2(spentFixed), spentVar: r2(spentVar),
+    shareVar,
+    /* Ahead of, or behind, where the clock says you would be. Positive means
+       spending faster than the month is passing. */
+    aheadBy: shareVar === null ? null : r2(spentVar - budgetVar * elapsed),
+    /* What the month ends at if the rest of it looks like the part so far.
+       Fixed costs are added whole, since they are due whether or not they
+       have left yet. */
+    projected: shareVar === null ? null : r2(budgetFixed + (elapsed > 0 ? spentVar / elapsed : 0)),
+    lines: lines.filter(l => l.ahead > 0).slice(0, 4),
+    overBudget: lines.filter(l => l.spent > l.budget).length,
+  };
+}

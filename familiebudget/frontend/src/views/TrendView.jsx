@@ -15,6 +15,8 @@ import FlowChart from '../components/FlowChart.jsx';
 import BridgeChart from '../components/BridgeChart.jsx';
 import StackedExpenses from '../components/StackedExpenses.jsx';
 import SpendHeatmap from '../components/SpendHeatmap.jsx';
+import SteadyFlows from '../components/SteadyFlows.jsx';
+import { steadyPosition } from '../utils/steady.js';
 import NumberInput from '../components/NumberInput.jsx';
 
 /*
@@ -264,6 +266,14 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
   const stacked = useMemo(
     () => (win ? categoryMonthly({ expanded, cats, from: win.from, to: win.to }) : null),
     [expanded, cats, win],
+  );
+
+  /* Over ALL history, not the window: a price rise is found by comparing a
+     payee's recent payments with its earlier ones, and a three-month window
+     would leave nothing to compare against. */
+  const steady = useMemo(
+    () => steadyPosition({ txs, cats, ignoreKeys: settings.notRecurring || [] }),
+    [txs, cats, settings.notRecurring],
   );
 
   const heat = useMemo(
@@ -596,6 +606,14 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings, 
           <StackedExpenses data={stacked} />
         </DashSection>
       )}
+
+      {/* ═══ Vaste stromen ═══ */}
+      <DashSection
+        title="Wat vast binnenkomt en vast buitengaat"
+        sub="terugkerende betalingen in beide richtingen, en wat ervan veranderde — over je hele geschiedenis, niet alleen dit venster"
+      >
+        <SteadyFlows position={steady} onShowPayee={() => {}} />
+      </DashSection>
 
       {/* ═══ Wanneer je uitgeeft ═══ */}
       {heat && heat.timed > 0 && (

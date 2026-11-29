@@ -8,8 +8,19 @@ import CoverageCard from '../components/CoverageCard.jsx';
 import CommittedCosts from '../components/CommittedCosts.jsx';
 import GoalsCard from '../components/GoalsCard.jsx';
 import SpendingBreakdown from '../components/SpendingBreakdown.jsx';
+import PaceCard from '../components/PaceCard.jsx';
+import { monthToDate } from '../utils/series.js';
 
-export default function DashboardView({ txs, expanded, year, months, cats, catStats, totalExp, mStats, catDelta, fRef, setFCats, setView, setMonths, setCatDetail, setSearch, commitments, savingsSummary, bufferMultiplier }) {
+export default function DashboardView({ txs, expanded, year, months, cats, catStats, totalExp, mStats, catDelta, fRef, setFCats, setView, setMonths, setCatDetail, setSearch, commitments, savingsSummary, bufferMultiplier, budgets }) {
+  /* Month-to-date pace. Deliberately NOT scoped to the year/month pickers
+     above it: "this month so far" means the real current month, whatever the
+     rest of the page is showing. Returns null without a budget. */
+  const now = new Date();
+  const pace = monthToDate({
+    expanded, cats,
+    budget: budgets ? budgets[String(now.getFullYear())] : null,
+    today: now,
+  });
   const monthLabel = months.length === 1 ? mN(months[0]) : months.length > 1 ? `${months.length} maanden` : null;
 
   if (txs.length === 0) return (
@@ -106,6 +117,8 @@ export default function DashboardView({ txs, expanded, year, months, cats, catSt
           </div>
         </div>
       </div>
+
+      <PaceCard pace={pace} onOpenBudget={() => setView('budget')} />
 
       <SpendingBreakdown
         catDelta={catDelta}
