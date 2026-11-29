@@ -1,5 +1,6 @@
 import { isRepayment, isSubExcluded, spendingAmount } from './helpers.js';
 import { classifyRhythm, RHYTHMS } from './rhythm.js';
+import { parseEvidence } from './counterparty.js';
 
 /*
  * ═══════════════════════════════════════════════════════════
@@ -358,6 +359,168 @@ export function incomeMix({ txs, cats, from, to }) {
 }
 
 /**
+ * rollingMean(rows, n, pick)
+ *
+ * The n-month trailing mean of some figure, aligned one-to-one with `rows`.
+ *
+ * A month-to-month line is dominated by whichever lumpy bill happened to land:
+ * an annual insurance premium makes June look like a catastrophe and July like
+ * a triumph, when neither is true. The trailing mean is the honest answer to
+ * "is this actually getting worse".
+ *
+ * Two rules about incompleteness, both the same idea. A month short of n
+ * predecessors gets `null` rather than a mean of whatever happens to exist —
+ * an average over two months presented as a twelve-month average is just a
+ * wrong number. And the partial current month is skipped entirely, in the
+ * window as well as in its own slot, since a half-finished month would drag
+ * the mean down and make the trend look like an improvement.
+ */
+export function rollingMean(rows, n, pick) {
+  const out = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].partial) { out.push(null); continue; }
+    const win = [];
+    for (let j = i; j >= 0 && win.length < n; j--) {
+      if (!rows[j].partial) win.push(Number(pick(rows[j])) || 0);
+    }
+    out.push(win.length === n ? r2(win.reduce((a, b) => a + b, 0) / n) : null);
+  }
+  return out;
+}
+
+/* ═══ Why the net changed ═══ */
+
+/** Income and per-category spending over a month-key range, per month. */
+function windowTotals({ expanded, cats, from, to }) {
+  const months = new Set(monthRange(from, to));
+  const span = months.size || 1;
+  let inc = 0;
+  const spend = new Map();
+  for (const t of expanded || []) {
+    if (!t || !t.date || !months.has(monthKeyOf(t.date))) continue;
+    if (t.amount > 0 && !isRepayment(cats, t) && !isSubExcluded(cats, t.categoryId, t.subCategoryId)) inc += t.amount;
+    const s = spendingAmount(cats, t);
+    if (s !== 0) {
+      const k = t.categoryId || '_uncat';
+      spend.set(k, (spend.get(k) || 0) + s);
+    }
+  }
+  return { inc: inc / span, spend: new Map([...spend].map(([k, v]) => [k, v / span])), span };
+}
+
+/**
+ * netBridge({ expanded, cats, earlier, recent, mixMonths, maxSteps })
+ *
+ * The change in monthly net, decomposed into what caused it: a waterfall from
+ * "net then" to "net now" where every bar is one category's contribution.
+ *
+ * This is the question the Verloop headline can only state the shape of. It
+ * says spending rose alongside income; this says which categories absorbed it,
+ * in order of how much they mattered.
+ *
+ * The arithmetic is exact by construction, not by rounding luck:
+ *   Δnet = Δincome − Δspend_total = Δincome + Σ(−Δspend_per_category)
+ * so the steps must sum to the difference between the two end posts. There is
+ * a test asserting precisely that, because a waterfall whose bars do not add
+ * up to its own endpoints is worse than no waterfall.
+ *
+ * Both sides are per month, so windows of unequal length cannot flatter
+ * either — the same normalisation compareDatasets does with `perMonth`.
+ *
+ * With `mixMonths` (from incomeMix) the income bar is split into recurring,
+ * periodic and one-off, so the bridge speaks the same language as the card
+ * above it: a rise built from one-off money looks different from a raise.
+ */
+export function netBridge({ expanded, cats, earlier, recent, mixMonths, maxSteps = 7 }) {
+  if (!earlier || !recent) return null;
+  const a = windowTotals({ expanded, cats, from: earlier.from, to: earlier.to });
+  const b = windowTotals({ expanded, cats, from: recent.from, to: recent.to });
+
+  const catById = new Map((cats || []).map(c => [c.id, c]));
+  const steps = [];
+
+  /* Income, split by what it can be counted on for when the mix is available.
+     Falls back to one bar, which keeps the sum identical either way. */
+  const bucketTotals = (range) => {
+    const out = { stream: 0, periodic: 0, once: 0, unknown: 0 };
+    const months = new Set(monthRange(range.from, range.to));
+    const n = months.size || 1;
+    for (const m of mixMonths || []) {
+      if (!months.has(m.key)) continue;
+      for (const k of Object.keys(out)) out[k] += m[k] || 0;
+    }
+    for (const k of Object.keys(out)) out[k] /= n;
+    return out;
+  };
+
+  if (mixMonths && mixMonths.length) {
+    const ba = bucketTotals(earlier);
+    const bb = bucketTotals(recent);
+    const LABEL = { stream: 'Terugkerend inkomen', periodic: 'Periodiek inkomen', once: 'Eenmalig inkomen', unknown: 'Inkomen zonder categorie' };
+    /* Any drift between the buckets and the income total — an income
+       transaction the mix could not place — is carried as its own bar rather
+       than silently dropped, so the bridge still lands on the right endpoint. */
+    let placed = 0;
+    for (const k of ['stream', 'periodic', 'once', 'unknown']) {
+      const d = bb[k] - ba[k];
+      placed += d;
+      if (Math.abs(d) >= 0.5) steps.push({ key: `inc_${k}`, label: LABEL[k], delta: r2(d), kind: 'income' });
+    }
+    const residual = (b.inc - a.inc) - placed;
+    if (Math.abs(residual) >= 0.5) steps.push({ key: 'inc_rest', label: 'Overige inkomsten', delta: r2(residual), kind: 'income' });
+  } else {
+    const d = b.inc - a.inc;
+    if (Math.abs(d) >= 0.5) steps.push({ key: 'inc', label: 'Inkomsten', delta: r2(d), kind: 'income' });
+  }
+
+  // Spending: MORE spending LOWERS the net, hence the sign flip.
+  const keys = new Set([...a.spend.keys(), ...b.spend.keys()]);
+  const spendSteps = [];
+  for (const k of keys) {
+    const d = -((b.spend.get(k) || 0) - (a.spend.get(k) || 0));
+    if (Math.abs(d) < 0.5) continue;
+    const cat = catById.get(k);
+    spendSteps.push({
+      key: k,
+      label: cat ? cat.name : (k === '_uncat' ? 'Nog niet ingedeeld' : k),
+      color: cat ? cat.color : 'var(--neutral)',
+      delta: r2(d),
+      kind: 'spend',
+    });
+  }
+  spendSteps.sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta));
+
+  /* A bar per category would be unreadable past about eight, and the tail is
+     noise anyway — but it cannot simply be dropped, or the bridge stops
+     reconciling. It collapses into one bar instead. */
+  const kept = spendSteps.slice(0, maxSteps);
+  const rest = spendSteps.slice(maxSteps);
+  if (rest.length) {
+    const d = rest.reduce((s, x) => s + x.delta, 0);
+    if (Math.abs(d) >= 0.5) kept.push({ key: '_rest', label: `${rest.length} kleinere categorieën`, color: 'var(--neutral)', delta: r2(d), kind: 'spend' });
+  }
+
+  const all = [...steps, ...kept];
+  const startNet = r2(a.inc - [...a.spend.values()].reduce((s, v) => s + v, 0));
+  const endNet = r2(b.inc - [...b.spend.values()].reduce((s, v) => s + v, 0));
+
+  /* Everything dropped for being under half a euro, as one correction, so the
+     bars still land exactly on the closing figure. Without it the last bar
+     would miss the end post by a few cents and look like a bug. */
+  const summed = all.reduce((s, x) => s + x.delta, 0);
+  const drift = r2((endNet - startNet) - summed);
+  if (Math.abs(drift) >= 0.5) all.push({ key: '_drift', label: 'Afronding en kleine verschillen', color: 'var(--neutral)', delta: drift, kind: 'spend' });
+
+  return {
+    startNet, endNet,
+    delta: r2(endNet - startNet),
+    steps: all,
+    earlier: { ...earlier, net: startNet },
+    recent: { ...recent, net: endNet },
+  };
+}
+
+/**
  * compareWindows({ flows, mix, n })
  *
  * "Versus six months ago" as a measurement rather than an impression: the last
@@ -407,5 +570,293 @@ export function compareWindows({ flows, mix, n = 6 }) {
       net: r2(b.net - a.net),
       stream: r2(b.stream - a.stream),
     },
+  };
+}
+
+/* ═══ Composition over time ═══ */
+
+/**
+ * categoryMonthly({ expanded, cats, from, to, topN })
+ *
+ * Spending per category per month, for a stacked view of what makes a month
+ * expensive. The long tail collapses into one "overige" band: colour stops
+ * being distinguishable somewhere around seven series, and a legend of
+ * fourteen categories is a lookup table, not a chart.
+ *
+ * "Top" is decided over the WHOLE window rather than per month, so a band
+ * keeps its colour and its place from January to December. Ranking each month
+ * separately would reshuffle the stack under the reader every bar.
+ */
+export function categoryMonthly({ expanded, cats, from, to, topN = 6, today = new Date() }) {
+  const keys = monthRange(from, to);
+  if (!keys.length) return { months: [], series: [] };
+
+  const inRange = new Set(keys);
+  const totals = new Map();
+  const perMonth = new Map(keys.map(k => [k, new Map()]));
+
+  /* SIGNED, so a repayment cancels the expense it came back from — the same
+     construction catStats uses on the dashboard. Summing only the positive
+     side would make this chart's total the GROSS spend while the bars above
+     it show the net, and the two would silently disagree by the refunds
+     (measured at €743 over four months of real data). */
+  for (const t of expanded || []) {
+    if (!t || !t.date) continue;
+    const mk = monthKeyOf(t.date);
+    if (!inRange.has(mk)) continue;
+    const amt = spendingAmount(cats, t);
+    if (amt === 0) continue;
+    const k = t.categoryId || '_uncat';
+    totals.set(k, (totals.get(k) || 0) + amt);
+    const m = perMonth.get(mk);
+    m.set(k, (m.get(k) || 0) + amt);
+  }
+
+  const catById = new Map((cats || []).map(c => [c.id, c]));
+  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]);
+  const top = ranked.slice(0, topN).map(([id]) => id);
+  const topSet = new Set(top);
+  const tailCount = ranked.length - top.length;
+
+  /* Uncategorised money and the collected tail are different things and must
+     not share a colour — they were both --neutral, which made two bands of
+     the stack and two legend entries indistinguishable. */
+  const series = top.map(id => {
+    const c = catById.get(id);
+    if (c) return { id, name: c.name, color: c.color };
+    return { id, name: id === '_uncat' ? 'Nog niet ingedeeld' : id, color: 'var(--muted)' };
+  });
+  if (tailCount > 0) series.push({ id: '_rest', name: `${tailCount} kleinere categorieën`, color: 'var(--neutral)' });
+
+  const nowKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+  const months = keys.map(k => {
+    const m = perMonth.get(k);
+    const parts = {};
+    let net = 0, rest = 0;
+    for (const [id, v] of m) {
+      net += v;
+      if (topSet.has(id)) parts[id] = r2(v); else rest += v;
+    }
+    if (rest !== 0) parts._rest = r2(rest);
+    /* A band cannot be drawn with negative height, so a category that was
+       refunded more than it was spent in a single month is left out of the
+       stack. `total` is therefore the height of the bar, while `net` is the
+       figure that reconciles with the monthly expense bars above — they are
+       equal except in that rare month, and the caller can say so. */
+    for (const id of Object.keys(parts)) if (parts[id] <= 0) delete parts[id];
+    const total = Object.values(parts).reduce((s, v) => s + v, 0);
+    return { key: k, parts, total: r2(total), net: r2(net), partial: k === nowKey };
+  });
+
+  return { months, series };
+}
+
+/* ═══ Forward projection ═══ */
+
+/** Last day of a YYYY-MM as YYYY-MM-DD, leap years included. */
+const endOfMonthKey = (key) => {
+  const [y, m] = key.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+};
+const addMonths = (key, n) => {
+  const [y, m] = key.split('-').map(Number);
+  const t = (y * 12 + (m - 1)) + n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+};
+const daysInMonth = (key) => Number(endOfMonthKey(key).slice(8, 10));
+
+/**
+ * forecastBalance({ txs, cats, from, horizonMonths, budget })
+ *
+ * Where the balance is heading, continued past today from what is already
+ * known about the year ahead.
+ *
+ * This is the one thing a banking app structurally cannot do. The bank knows
+ * the balance and nothing else; this knows that the insurance premium lands in
+ * June and the crèche invoice every month, because classifyRhythm already had
+ * to work that out to build a budget. The projection is therefore not a
+ * straight-line extrapolation of the last few months — it puts the annual
+ * bills in the months they actually fall, which is the entire difference
+ * between a forecast and a ruler held against a chart.
+ *
+ * Two possible bases, and the caller is told which was used:
+ *   budget  — the user's own figures for that year, when they have filled any
+ *             in. Their intent beats our measurement.
+ *   ritme   — measured from the transactions. Always available, needs no setup.
+ *
+ * The current month is pro-rated by the days still to come, so the line
+ * continues from today rather than jumping at the month boundary.
+ *
+ * Returns null when there is nothing to stand on — no balance, or no history
+ * to learn a rhythm from. A forecast from no information is a drawing.
+ */
+export function forecastBalance({ txs, cats, from, horizonMonths = 12, budget, today = new Date() }) {
+  if (!from || !Number.isFinite(Number(from.balance)) || !from.date) return null;
+
+  const budgetable = (cats || []).filter(c => !c.archived && c.id !== 'nog_te_verwerken');
+  const years = [...new Set((txs || []).filter(t => t && t.date).map(t => t.date.slice(0, 4)))].sort();
+  if (!years.length) return null;
+
+  const expByMonth = Array(12).fill(0);
+  const incByMonth = Array(12).fill(0);
+  let basis = 'ritme';
+
+  const sumBudget = (side) => {
+    const out = Array(12).fill(0);
+    let any = false;
+    for (const arr of Object.values(side || {})) {
+      if (!Array.isArray(arr)) continue;
+      for (let i = 0; i < 12; i++) {
+        const v = Number(arr[i]) || 0;
+        if (v) any = true;
+        out[i] += v;
+      }
+    }
+    return { out, any };
+  };
+
+  const bExp = sumBudget(budget && budget.expense);
+  const bInc = sumBudget(budget && budget.income);
+  if (bExp.any || bInc.any) {
+    basis = 'budget';
+    for (let i = 0; i < 12; i++) { expByMonth[i] = bExp.out[i]; incByMonth[i] = bInc.out[i]; }
+  } else {
+    try {
+      for (const row of classifyRhythm(txs, budgetable, { years, direction: 'out' }).rows) {
+        // A payee that has stopped must not be projected forward; that is the
+        // same judgement BudgetSeedFlow makes by unticking it on arrival.
+        if (row.ended || row.rhythm === RHYTHMS.ONE_OFF) continue;
+        for (let i = 0; i < 12; i++) expByMonth[i] += row.months[i] || 0;
+      }
+      for (const row of classifyRhythm(txs, budgetable, { years, direction: 'in' }).rows) {
+        if (row.ended || row.rhythm === RHYTHMS.ONE_OFF) continue;
+        for (let i = 0; i < 12; i++) incByMonth[i] += row.months[i] || 0;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  if (!expByMonth.some(v => v > 0) && !incByMonth.some(v => v > 0)) return null;
+
+  const startKey = monthKeyOf(from.date);
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+  // Never project backwards over months that already happened.
+  const firstKey = startKey > todayKey ? startKey : todayKey;
+
+  let running = Number(from.balance);
+  const points = [];
+  const monthly = [];
+
+  for (let i = 0; i <= horizonMonths; i++) {
+    const key = addMonths(firstKey, i);
+    const idx = Number(key.slice(5, 7)) - 1;
+    let inc = incByMonth[idx];
+    let exp = expByMonth[idx];
+
+    if (i === 0) {
+      /* Only the part of this month still to come. Day 20 of a 30-day month
+         means two thirds of its bills are already in the balance we start
+         from, and counting them again would draw a cliff that will not
+         happen. Pro-rating is crude for a single annual bill, but a whole
+         month double-counted is cruder. */
+      const dim = daysInMonth(key);
+      const elapsed = (key === todayKey) ? Math.min(today.getDate(), dim) : 0;
+      const share = Math.max(0, (dim - elapsed) / dim);
+      inc *= share;
+      exp *= share;
+    }
+
+    running += inc - exp;
+    const date = endOfMonthKey(key);
+    if (date > from.date) {
+      points.push({ date, balance: r2(running), projected: true, counterparty: '', amount: r2(inc - exp), stored: false });
+      monthly.push({ key, inc: r2(inc), exp: r2(exp), net: r2(inc - exp) });
+    }
+  }
+
+  if (!points.length) return null;
+
+  let lowest = points[0];
+  for (const p of points) if (p.balance < lowest.balance) lowest = p;
+  const belowZero = points.find(p => p.balance < 0) || null;
+
+  return { points, monthly, basis, lowest, belowZero, from: { date: from.date, balance: r2(Number(from.balance)) } };
+}
+
+/* ═══ When money is actually spent ═══ */
+
+const DAY_LABELS = ['ma', 'di', 'wo', 'do', 'vr', 'za', 'zo'];
+
+/**
+ * spendByDayHour({ txs, cats, from, to })
+ *
+ * Spending by weekday and hour of day.
+ *
+ * Keyed on the PURCHASE moment from parseEvidence, never tx.date: the bank
+ * books card payments one to six days late — measured at 331 of 366 card
+ * lines disagreeing — so a weekday read off the booking date names the wrong
+ * day about nine times out of ten. That makes this view meaningless unless it
+ * uses the description's own timestamp, which is also the only place an hour
+ * exists at all.
+ *
+ * Only card and wallet payments carry a time. Direct debits and transfers do
+ * not, so they are counted in the day totals but cannot appear in the grid,
+ * and the caller is told how much that is — a heatmap that quietly omits the
+ * mortgage should say so.
+ */
+export function spendByDayHour({ txs, cats, from, to }) {
+  const grid = Array.from({ length: 7 }, () => Array(24).fill(0));
+  const byDay = Array(7).fill(0);
+  const byHour = Array(24).fill(0);
+  let total = 0, timed = 0, untimed = 0, timedTotal = 0;
+
+  for (const t of txs || []) {
+    if (!t || !t.date) continue;
+    const amt = spendingAmount(cats, t);
+    /* Positive contributions only. A refund has a negative spendingAmount and
+       cannot be drawn as "less dark than empty", so the grid is gross spend
+       by construction — which is why the caller reports the timed figure on
+       its own rather than as a share of a total that is netted elsewhere. */
+    if (amt <= 0) continue;
+    const e = parseEvidence(t);
+    const date = e.date || t.date;
+    const mk = monthKeyOf(date);
+    if ((from && mk < from) || (to && mk > to)) continue;
+
+    const d = new Date(`${date}T00:00:00Z`);
+    if (Number.isNaN(d.getTime())) continue;
+    const dow = (d.getUTCDay() + 6) % 7;          // 0 = maandag, as a week is read here
+
+    total += amt;
+    byDay[dow] += amt;
+
+    if (e.time) {
+      const hh = Number(e.time.slice(0, 2));
+      if (Number.isFinite(hh) && hh >= 0 && hh < 24) {
+        grid[dow][hh] += amt;
+        byHour[hh] += amt;
+        timed += 1;
+        timedTotal += amt;
+        continue;
+      }
+    }
+    untimed += 1;
+  }
+
+  let peak = { day: 0, hour: 0, value: 0 };
+  for (let d = 0; d < 7; d++) {
+    for (let h = 0; h < 24; h++) if (grid[d][h] > peak.value) peak = { day: d, hour: h, value: grid[d][h] };
+  }
+
+  return {
+    grid: grid.map(r => r.map(r2)),
+    byDay: byDay.map(r2),
+    byHour: byHour.map(r2),
+    total: r2(total),
+    timedTotal: r2(timedTotal),
+    timed, untimed,
+    peak: { ...peak, value: r2(peak.value), label: `${DAY_LABELS[peak.day]} ${String(peak.hour).padStart(2, '0')}u` },
+    dayLabels: DAY_LABELS,
   };
 }

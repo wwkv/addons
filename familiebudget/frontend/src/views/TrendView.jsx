@@ -1,15 +1,19 @@
-import { useMemo, useState } from 'react';
-import { AlertTriangle, Info, Activity, Check } from 'lucide-react';
+import { useMemo, useState, useEffect } from 'react';
+import { AlertTriangle, Info, Activity, Check, TrendingDown } from 'lucide-react';
 import { fmt, fmt0, fD } from '../utils/formatters.js';
 import { MONTH_NAMES } from '../utils/comparison.js';
 import { isSubExcluded } from '../utils/helpers.js';
 import {
-  monthlyFlows, balanceSeries, incomeMix, compareWindows,
-  BALANCE_MODES, INCOME_BUCKETS, monthKeyOf,
+  monthlyFlows, balanceSeries, incomeMix, compareWindows, rollingMean,
+  netBridge, categoryMonthly, forecastBalance, spendByDayHour,
+  BALANCE_MODES, INCOME_BUCKETS, monthKeyOf, monthRange,
 } from '../utils/series.js';
 import DashSection from '../components/DashSection.jsx';
 import BalanceChart from '../components/BalanceChart.jsx';
 import FlowChart from '../components/FlowChart.jsx';
+import BridgeChart from '../components/BridgeChart.jsx';
+import StackedExpenses from '../components/StackedExpenses.jsx';
+import SpendHeatmap from '../components/SpendHeatmap.jsx';
 import NumberInput from '../components/NumberInput.jsx';
 
 /*
@@ -80,10 +84,33 @@ function incomeStory(d) {
   return { tone: 'plain', text: `Je terugkerend inkomen bleef gelijk; het verschil zit in periodiek of eenmalig geld.` };
 }
 
-export default function TrendView({ txs, expanded, cats, settings, setSettings }) {
+const ROLLING = [
+  { id: 0, label: 'uit' },
+  { id: 3, label: '3M' },
+  { id: 12, label: '12M' },
+];
+
+export default function TrendView({ txs, expanded, cats, settings, setSettings, savingsSummary }) {
   const [rangeId, setRangeId] = useState('1j');
   const [editAnchor, setEditAnchor] = useState(false);
   const [draft, setDraft] = useState({ balance: 0, date: new Date().toISOString().slice(0, 10) });
+  const [rollingN, setRollingN] = useState(3);
+  const [showForecast, setShowForecast] = useState(true);
+
+  /* The budget lives under its own state key, not in `main`, so it is fetched
+     here the way BudgetTab does. It is only ever used to decide what the
+     forecast stands on: the user's own figures beat our measurement when they
+     have filled any in. A failed fetch simply means the measured rhythm is
+     used, which is why nothing here surfaces the error. */
+  const [budgets, setBudgets] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch('api/state/budgets')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (!cancelled) setBudgets((d && d.value) || {}); })
+      .catch(() => { if (!cancelled) setBudgets({}); });
+    return () => { cancelled = true; };
+  }, []);
 
   /* Full history first: the window is a view onto these, never a different
      computation. balanceSeries especially has to see every transaction — it
@@ -125,6 +152,79 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings }
     [txs, cats, flowsAll.from, flowsAll.to],
   );
   const cw = useMemo(() => compareWindows({ flows: flowsAll, mix: mixAll, n: 6 }), [flowsAll, mixAll]);
+
+  const rollInc = useMemo(
+    () => (rollingN ? rollingMean(flowRows, rollingN, r => r.inc) : null),
+    [flowRows, rollingN],
+  );
+  const rollExp = useMemo(
+    () => (rollingN ? rollingMean(flowRows, rollingN, r => r.exp) : null),
+    [flowRows, rollingN],
+  );
+
+  /* The bridge answers the same question as the headline sentence, so it uses
+     the same two windows — otherwise the two would disagree on the screen. */
+  const bridge = useMemo(() => {
+    if (!cw || !mixAll) return null;
+    return netBridge({
+      expanded, cats,
+      earlier: { from: cw.earlier.from, to: cw.earlier.to },
+      recent: { from: cw.recent.from, to: cw.recent.to },
+      mixMonths: mixAll.months,
+    });
+  }, [cw, mixAll, expanded, cats]);
+
+  const stacked = useMemo(
+    () => (win ? categoryMonthly({ expanded, cats, from: win.from, to: win.to }) : null),
+    [expanded, cats, win],
+  );
+
+  const heat = useMemo(
+    () => (win ? spendByDayHour({ txs, cats, from: win.from, to: win.to }) : null),
+    [txs, cats, win],
+  );
+
+  /* A projection needs a level to start from, so it is only offered once the
+     balance is absolute — extrapolating a relative line would draw a
+     confident curve around an unknown number. */
+  const forecast = useMemo(() => {
+    if (!showForecast || series.mode === BALANCE_MODES.RELATIVE || series.mode === BALANCE_MODES.EMPTY) return null;
+    const last = series.points[series.points.length - 1];
+    if (!last) return null;
+    const year = String(new Date().getFullYear());
+    /* The horizon follows the window instead of being a fixed year. The x
+       axis is time-proportional and shared, so twelve months of projection
+       against a three-month window squeezes the measured line — the whole
+       point of the chart — into a quarter of the width. Matching the window
+       keeps history at half the chart or better, whatever range is chosen. */
+    const windowMonths = win ? monthRange(win.from, win.to).length : 12;
+    return forecastBalance({
+      txs, cats,
+      from: { date: last.date, balance: last.balance },
+      horizonMonths: Math.max(3, Math.min(12, windowMonths)),
+      budget: budgets ? budgets[year] : null,
+    });
+  }, [showForecast, series, txs, cats, budgets, win]);
+
+  /* Runway. Both halves already exist elsewhere: the balance from this
+     screen, the monthly necessary spend from computeSavings — the same figure
+     the spaarbuffer is a multiple of, so the two can never disagree. */
+  const runway = useMemo(() => {
+    if (series.mode === BALANCE_MODES.RELATIVE || series.mode === BALANCE_MODES.EMPTY) return null;
+    const need = savingsSummary && savingsSummary.baseline ? savingsSummary.baseline.total : 0;
+    const last = series.points[series.points.length - 1];
+    if (!last || !(need > 0)) return null;
+    const liquid = last.balance;
+    const savings = (savingsSummary && savingsSummary.liveTotal) || 0;
+    return {
+      need,
+      liquid,
+      months: liquid / need,
+      withSavings: savings > 0 ? (liquid + savings) / need : null,
+      savings,
+      monthsCounted: savingsSummary.baseline.monthsCounted,
+    };
+  }, [series, savingsSummary]);
 
   /* What the balance does that "uitgaven" deliberately does not count: money
      moved to an excluded subcategory (savings, investments) left the account
@@ -255,7 +355,51 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings }
           </div>
         )}
 
-        <BalanceChart points={balancePoints} relative={relative} />
+        <BalanceChart points={balancePoints} relative={relative} forecast={forecast} />
+
+        {(runway || forecast) && (
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-start', marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+            {runway && (
+              <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                <div style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: 0.4, color: 'var(--muted)', fontWeight: 700 }}>Hoe lang kan je hiermee door</div>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 17, color: 'var(--text)', marginTop: 3 }}>
+                  {runway.months.toLocaleString('nl-BE', { maximumFractionDigits: 1 })} maanden
+                </div>
+                <div style={{ fontSize: 10, color: 'var(--muted)', marginTop: 2, lineHeight: 1.45 }}>
+                  {fmt0(runway.liquid)} op je zichtrekening, tegenover {fmt0(runway.need)} per maand die je echt nodig hebt
+                  {runway.withSavings !== null && (
+                    <> — met je spaargeld erbij <strong style={{ color: 'var(--text)' }}>{runway.withSavings.toLocaleString('nl-BE', { maximumFractionDigits: 1 })} maanden</strong></>
+                  )}.
+                </div>
+              </div>
+            )}
+
+            {forecast && (
+              <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: 0.4, color: 'var(--muted)', fontWeight: 700 }}>
+                    Verwacht, komende {forecast.monthly.length} {forecast.monthly.length === 1 ? 'maand' : 'maanden'}
+                  </span>
+                  <button onClick={() => setShowForecast(false)} style={{ marginLeft: 'auto', padding: '1px 7px', borderRadius: 5, border: '1px solid var(--border)', background: 'transparent', color: 'var(--muted)', cursor: 'pointer', fontSize: 9 }}>verberg</button>
+                </div>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 17, color: forecast.belowZero ? 'var(--red)' : 'var(--text)', marginTop: 3 }}>
+                  {fmt0(forecast.points[forecast.points.length - 1].balance)}
+                </div>
+                <div style={{ fontSize: 10, color: 'var(--muted)', marginTop: 2, lineHeight: 1.45 }}>
+                  Op basis van {forecast.basis === 'budget' ? 'je ingevulde budget' : 'het gemeten ritme van je betalingen'}, inclusief
+                  de jaarrekeningen die nog moeten komen.
+                  {forecast.belowZero
+                    ? <> <strong style={{ color: 'var(--red)' }}>Rond {fD(forecast.belowZero.date)} kom je onder nul.</strong></>
+                    : <> Laagste punt onderweg: {fmt0(forecast.lowest.balance)} rond {fD(forecast.lowest.date)}.</>}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {!showForecast && series.mode !== BALANCE_MODES.RELATIVE && (
+          <button onClick={() => setShowForecast(true)} style={{ marginTop: 8, padding: '3px 9px', borderRadius: 6, border: '1px solid var(--border)', background: 'transparent', color: 'var(--muted)', cursor: 'pointer', fontSize: 10 }}>Toon verwachting</button>
+        )}
 
         {excludedNet !== 0 && (
           <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 8, lineHeight: 1.5 }}>
@@ -270,14 +414,65 @@ export default function TrendView({ txs, expanded, cats, settings, setSettings }
       <DashSection
         title="Inkomsten en uitgaven per maand"
         sub="dezelfde definities als op Overzicht: een terugbetaling gaat van haar eigen categorie af, geld naar sparen telt niet als uitgave"
+        action={
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <span style={{ fontSize: 9, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 0.3 }}>gemiddelde</span>
+            {ROLLING.map(r => (
+              <button
+                key={r.id}
+                onClick={() => setRollingN(r.id)}
+                style={{
+                  padding: '2px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 9.5, fontWeight: 600,
+                  border: `1px solid ${rollingN === r.id ? 'var(--accent)' : 'var(--border)'}`,
+                  background: rollingN === r.id ? 'var(--accent)' : 'transparent',
+                  color: rollingN === r.id ? 'var(--on-accent)' : 'var(--muted)',
+                }}
+              >{r.label}</button>
+            ))}
+          </span>
+        }
       >
-        <FlowChart rows={flowRows} />
+        <FlowChart
+          rows={flowRows}
+          rollingIncome={rollInc}
+          rollingExpense={rollExp}
+          rollingLabel={rollingN ? `${rollingN}-maands gemiddelde` : null}
+        />
         {flowRows.some(r => r.partial) && (
           <div style={{ fontSize: 10, color: 'var(--muted)', marginTop: 6 }}>
-            De lopende maand is nog niet volledig — daarom gestippeld, en niet meegerekend in vergelijkingen.
+            De lopende maand is nog niet volledig — daarom gestippeld, en niet meegerekend in het gemiddelde of in vergelijkingen.
+          </div>
+        )}
+        {rollingN > 0 && rollInc && rollInc.every(v => v === null) && (
+          <div style={{ fontSize: 10, color: 'var(--muted)', marginTop: 6 }}>
+            Nog geen {rollingN} volledige maanden in dit venster, dus er is nog geen {rollingN}-maands gemiddelde te tekenen.
           </div>
         )}
       </DashSection>
+
+      {/* ═══ Waarom je netto veranderde ═══ */}
+      {bridge && bridge.steps.length > 0 && (
+        <DashSection
+          title="Waarom je netto veranderde"
+          sub={`${monthLabel(bridge.recent.from)}–${monthLabel(bridge.recent.to)} tegenover ${monthLabel(bridge.earlier.from)}–${monthLabel(bridge.earlier.to)}, per maand`}
+        >
+          <BridgeChart bridge={bridge} />
+        </DashSection>
+      )}
+
+      {/* ═══ Wat een maand duur maakt ═══ */}
+      {stacked && stacked.months.some(m => m.total > 0) && (
+        <DashSection title="Wat een maand duur maakt" sub="uitgaven per categorie, gestapeld — de hoogste staaf is de duurste maand">
+          <StackedExpenses data={stacked} />
+        </DashSection>
+      )}
+
+      {/* ═══ Wanneer je uitgeeft ═══ */}
+      {heat && heat.timed > 0 && (
+        <DashSection title="Wanneer je uitgeeft" sub="op het moment van aankoop, niet wanneer de bank het boekte">
+          <SpendHeatmap data={heat} />
+        </DashSection>
+      )}
 
       {/* ═══ Waar je inkomen van komt ═══ */}
       <DashSection title="Waar je inkomen van komt" sub="ingedeeld op het ritme dat de app meet, niet op de naam van de categorie">

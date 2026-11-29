@@ -27,32 +27,46 @@ const H = 190;
 const PAD_T = 12;
 const PAD_B = 12;
 
-export default function BalanceChart({ points, relative = false }) {
+export default function BalanceChart({ points, relative = false, forecast = null }) {
   const [hover, setHover] = useState(null);
   const wrapRef = useRef(null);
 
   const geo = useMemo(() => {
-    const pts = points || [];
-    if (pts.length === 0) return null;
+    const real = points || [];
+    if (real.length === 0) return null;
+    /* The projection shares the axes but never the statistics. It is appended
+       for scaling and drawing only — `pts` below stays the measured series, so
+       the lowest point, the hover readout and the movement count all remain
+       facts about what happened rather than about what might. */
+    const fc = (forecast && forecast.points) || [];
+    const pts = real;
+    const all = fc.length ? [...real, ...fc] : real;
 
     const times = pts.map(p => Date.parse(`${p.date}T00:00:00Z`));
-    const t0 = times[0];
-    const t1 = times[times.length - 1];
+    const allTimes = all.map(p => Date.parse(`${p.date}T00:00:00Z`));
+    const t0 = allTimes[0];
+    const t1 = allTimes[allTimes.length - 1];
     const dt = t1 - t0;
 
     const vals = pts.map(p => p.balance);
+    const allVals = all.map(p => p.balance);
     const lo = Math.min(...vals);
     const hi = Math.max(...vals);
-    const spread = (hi - lo) || Math.max(Math.abs(hi), 1);
-    const yMax = hi + spread * 0.08;
-    const yMin = lo - spread * 0.08;
+    // The y range has to hold the projection too, or a forecast dipping below
+    // zero would be drawn off the bottom of the box and look like nothing.
+    const yLo = Math.min(...allVals);
+    const yHi = Math.max(...allVals);
+    const spread = (yHi - yLo) || Math.max(Math.abs(yHi), 1);
+    const yMax = yHi + spread * 0.08;
+    const yMin = yLo - spread * 0.08;
     const range = (yMax - yMin) || 1;
 
     const plotH = H - PAD_T - PAD_B;
     const yOf = (v) => PAD_T + (1 - (v - yMin) / range) * plotH;
     // A single day of data has no time span to spread over, so it is drawn in
     // the middle rather than divided by zero.
-    const xOf = (i) => (dt <= 0 ? W / 2 : ((times[i] - t0) / dt) * W);
+    const xAt = (ms) => (dt <= 0 ? W / 2 : ((ms - t0) / dt) * W);
+    const xOf = (i) => xAt(times[i]);
 
     // One path string rather than a node per transaction: a couple of thousand
     // SVG elements is what makes a chart like this feel slow.
@@ -71,8 +85,19 @@ export default function BalanceChart({ points, relative = false }) {
       ? `${d} L${xOf(pts.length - 1)},${zeroY} L${xOf(0)},${zeroY} Z`
       : null;
 
-    return { pts, times, t0, t1, dt, lo, hi, yOf, xOf, d, area, zeroIn, zeroY, minI };
-  }, [points]);
+    /* The projection continues from the last real point, as a smooth line
+       rather than steps: these are month-end estimates, and drawing them as
+       steps would claim to know the day each future bill lands. */
+    let fd = null;
+    if (fc.length) {
+      const last = pts[pts.length - 1];
+      const seq = [`M${xAt(times[times.length - 1])},${yOf(last.balance)}`];
+      for (const p of fc) seq.push(`L${xAt(Date.parse(`${p.date}T00:00:00Z`))},${yOf(p.balance)}`);
+      fd = seq.join(' ');
+    }
+
+    return { pts, fc, times, t0, t1, dt, lo, hi, yOf, xOf, xAt, d, fd, area, zeroIn, zeroY, minI };
+  }, [points, forecast]);
 
   const onMove = useCallback((e) => {
     const el = wrapRef.current;
@@ -105,7 +130,7 @@ export default function BalanceChart({ points, relative = false }) {
     );
   }
 
-  const { pts, yOf, xOf, d, area, zeroIn, zeroY, minI } = geo;
+  const { pts, fc, yOf, xOf, xAt, d, fd, area, zeroIn, zeroY, minI } = geo;
   const last = pts[pts.length - 1];
   const hp = hover !== null && pts[hover] ? pts[hover] : null;
   const pctX = (x) => `${(x / W) * 100}%`;
@@ -138,6 +163,17 @@ export default function BalanceChart({ points, relative = false }) {
             />
           )}
 
+          {/* Dashed, and drawn under the real line so the measured series
+              always wins where they overlap. */}
+          {fd && (
+            <path
+              d={fd}
+              fill="none" stroke="var(--accent)" strokeWidth="1.6"
+              strokeDasharray="5 4" opacity="0.75"
+              strokeLinejoin="round" vectorEffect="non-scaling-stroke"
+            />
+          )}
+
           <path
             d={d}
             fill="none" stroke="var(--accent)" strokeWidth="1.8"
@@ -159,6 +195,18 @@ export default function BalanceChart({ points, relative = false }) {
         <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
           <div style={dot(xOf(minI), yOf(pts[minI].balance), 'var(--danger)', 6)} title="laagste punt" />
           <div style={dot(xOf(pts.length - 1), yOf(last.balance), 'var(--accent)')} />
+          {/* Where the projection expects the account to be at its lowest —
+              the one point on a forecast worth marking. */}
+          {forecast && forecast.lowest && (
+            <div
+              style={{
+                ...dot(xAt(Date.parse(`${forecast.lowest.date}T00:00:00Z`)), yOf(forecast.lowest.balance),
+                  forecast.lowest.balance < 0 ? 'var(--danger)' : 'var(--muted)', 5),
+                opacity: 0.85,
+              }}
+              title={`verwacht laagste punt: ${forecast.lowest.date}`}
+            />
+          )}
           {hp && <div style={dot(xOf(hover), yOf(hp.balance), 'var(--text)', 5)} />}
         </div>
       </div>

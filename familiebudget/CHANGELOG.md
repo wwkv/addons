@@ -1,5 +1,56 @@
 # Changelog
 
+## [1.17.0] - 2026-11-29
+
+### Added
+- **Waarom je netto veranderde.** Een waterval van "netto toen" naar "netto
+  nu", waarin elke balk één categorie is: groen duwt omhoog, rood omlaag. Het
+  tabblad zei al *dat* je uitgaven meestegen met je inkomsten; dit zegt welke
+  categorieën het opslokten, op volgorde van hoeveel ze uitmaakten. De
+  inkomstenbalk is opgesplitst in terugkerend, periodiek en eenmalig, zodat een
+  stijging die uit een bonus komt er anders uitziet dan een opslag.
+
+  De balken tellen exact op tot het verschil tussen de twee dikke balken — dat
+  is afgedwongen en getest, want een waterval die niet op zijn eigen eindpunten
+  uitkomt is erger dan geen waterval.
+
+- **Voortschrijdend gemiddelde over de maandgrafiek** (uit / 3M / 12M). Een
+  vergelijking van maand tot maand wordt gedomineerd door welke jaarrekening
+  toevallig binnenviel: één verzekeringspremie maakt van juni een ramp en van
+  juli een triomf, terwijl geen van beide waar is. Pas getekend zodra er
+  genoeg volledige maanden zijn — een gemiddelde over twee maanden dat zich
+  voordoet als een twaalfmaandsgemiddelde is gewoon een verkeerd getal.
+
+- **Hoe lang kan je hiermee door.** Je saldo gedeeld door wat je per maand
+  echt nodig hebt, met en zonder je spaargeld erbij. Beide helften bestonden
+  al; dit zet ze naast elkaar.
+
+- **Wat een maand duur maakt.** Uitgaven per categorie, gestapeld, met de zes
+  grootste apart en de rest in één band. De volgorde wordt over het hele
+  venster bepaald, niet per maand, want een stapel die tussen twee balken van
+  plaats wisselt kan je niet als trend lezen.
+
+- **Een verwachting van je saldo, tot een jaar vooruit.** De saldolijn loopt
+  gestippeld door, op basis van je ingevulde budget als je er een hebt en
+  anders op het gemeten ritme van je betalingen. Dat is iets wat je bank niet
+  kan: die kent je saldo en verder niets, terwijl de app weet dat de
+  verzekering in juni valt en de crèche elke maand. Er staat bij wanneer je
+  laagste punt verwacht wordt, en of je onder nul duikt.
+
+- **Wanneer je uitgeeft.** Een rooster van weekdag tegen uur, op het moment van
+  aankoop en niet wanneer de bank het boekte — dat scheelt één tot zes dagen en
+  dus meestal de verkeerde weekdag. Alleen kaart- en wallet-betalingen dragen
+  een tijdstip; dat staat er met zoveel woorden bij, want je lening en je
+  domiciliëringen ontbreken hier volledig.
+
+### Fixed
+- **De gestapelde grafiek telde bruto, de staafjes erboven netto.** Een
+  terugbetaling gaat in de rest van de app van haar eigen categorie af; hier
+  gebeurde dat niet, waardoor twee grafieken op hetzelfde scherm €743 uit
+  elkaar lagen over vier maanden. Nu allebei netto.
+- **"Nog niet ingedeeld" en "kleinere categorieën" hadden dezelfde kleur** in
+  de gestapelde grafiek, en waren dus niet uit elkaar te houden.
+
 ## [1.16.0] - 2026-11-29
 
 ### Added

@@ -22,7 +22,7 @@ const H = 150;
 const PAD_T = 8;
 const PAD_B = 6;
 
-export default function FlowChart({ rows }) {
+export default function FlowChart({ rows, rollingIncome, rollingExpense, rollingLabel }) {
   const shown = (rows || []).filter(Boolean);
   if (shown.length === 0) return null;
 
@@ -43,6 +43,24 @@ export default function FlowChart({ rows }) {
   const xMid = (i) => i * slot + slot / 2;
 
   const netPts = shown.map((r, i) => `${xMid(i)},${yOf(r.net)}`).join(' ');
+
+  /* The trailing means arrive with gaps — null until enough months exist, and
+     null on the partial month — so they are drawn as separate runs rather
+     than one polyline. Bridging a gap would invent an average for a month
+     that does not have one. */
+  const runs = (vals, sign) => {
+    if (!vals) return [];
+    const out = [];
+    let cur = [];
+    vals.forEach((v, i) => {
+      if (v === null || v === undefined) { if (cur.length > 1) out.push(cur); cur = []; return; }
+      cur.push(`${xMid(i)},${yOf(sign * v)}`);
+    });
+    if (cur.length > 1) out.push(cur);
+    return out.map(p => p.join(' '));
+  };
+  const incRuns = runs(rollingIncome, 1);
+  const expRuns = runs(rollingExpense, -1);
 
   /* Label density. Twelve months fit; three years do not, so past ~18 we label
      every other month and past ~30 every third. Keyed on the count rather than
@@ -84,6 +102,18 @@ export default function FlowChart({ rows }) {
           stroke="var(--muted)" strokeWidth="1.5" opacity="0.65"
           vectorEffect="non-scaling-stroke"
         />
+
+        {/* Trailing means, riding the tips of the bars they describe. Dashed
+            and thin: they are a reading of the bars, not another measurement
+            competing with them. */}
+        {incRuns.map((p, i) => (
+          <polyline key={`ri${i}`} points={p} fill="none" stroke="var(--green)" strokeWidth="1.5"
+            strokeDasharray="4 3" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+        ))}
+        {expRuns.map((p, i) => (
+          <polyline key={`re${i}`} points={p} fill="none" stroke="var(--danger)" strokeWidth="1.5"
+            strokeDasharray="4 3" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+        ))}
 
         <polyline
           points={netPts}
@@ -132,6 +162,11 @@ export default function FlowChart({ rows }) {
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
           <span style={{ width: 12, height: 2, borderRadius: 2, background: 'var(--accent)' }} />Netto
         </span>
+        {rollingLabel && (incRuns.length > 0 || expRuns.length > 0) && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ width: 12, height: 0, borderTop: '1.5px dashed var(--muted)' }} />{rollingLabel}
+          </span>
+        )}
         <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)' }}>
           {shown.length} {shown.length === 1 ? 'maand' : 'maanden'}
         </span>
